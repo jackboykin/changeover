@@ -128,8 +128,7 @@ describe('Executed code behavior', () => {
     await Bun.sleep(10);
 
     const m3u8Msg = messages.find((m) => (m as { key?: string }).key === 'M3U8Request') as
-      | { id: string }
-      | undefined;
+      { id: string } | undefined;
     expect(m3u8Msg).toBeDefined();
 
     for (const listener of messageListeners) {

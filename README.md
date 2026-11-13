@@ -57,9 +57,9 @@ To check a change, run the tests, type checker, linter, and formatter:
 
 ```sh
 bun run test
-bun run typecheck
+bun check
 bun run lint
-bun run format
+bun fmt --check
 ```
 
 To summarize a downloaded log, run the analyzer on it:
