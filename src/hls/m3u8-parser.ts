@@ -5,11 +5,16 @@ export const LIVE_SEQUENCE_TAG = '#EXT-X-TWITCH-LIVE-SEQUENCE:';
 
 const DIGITS = /\d+/uy;
 
+function headerTag(text: string, tag: string): number {
+  const at = text.indexOf(tag);
+  const first = text.indexOf('#EXTINF');
+  return at !== -1 && (first === -1 || at < first) ? at : -1;
+}
+
 // Header only: a stitched playlist repeats LIVE-SEQUENCE inline, after its ads.
 export function headerInt(text: string, tag: string): number | null {
-  const at = text.indexOf(tag);
-  const firstSegment = text.indexOf('#EXTINF');
-  if (at === -1 || (firstSegment !== -1 && at > firstSegment)) return null;
+  const at = headerTag(text, tag);
+  if (at === -1) return null;
   DIGITS.lastIndex = at + tag.length;
   const digits = DIGITS.exec(text);
   return digits ? Number(digits[0]) : null;
@@ -29,9 +34,7 @@ export function videoCodec(codecs: string): string {
 // A rendition's container and video codec. fMP4 names an init segment before its first media
 // segment; MPEG-TS has none. Changing either inside one rendition is a seam the player can't see.
 export function mediaFormat(playlist: string, codecs: string): string {
-  const map = playlist.indexOf('#EXT-X-MAP');
-  const first = playlist.indexOf('#EXTINF');
-  const fmp4 = map !== -1 && (first === -1 || map < first);
+  const fmp4 = headerTag(playlist, '#EXT-X-MAP') !== -1;
   return `${fmp4 ? 'fmp4' : 'ts'}/${videoCodec(codecs)}`;
 }
 
