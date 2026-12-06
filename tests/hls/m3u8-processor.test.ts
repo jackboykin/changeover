@@ -5,14 +5,14 @@ let flushes = 0;
 const switches: string[] = [];
 let switchable = false;
 let handBacks = 0;
-const breakActiveCalls: boolean[] = [];
+const breakActiveCalls: string[] = [];
 
 await mock.module('../../src/player/player', () => ({
   hardFlush: () => {
     flushes++;
     return Promise.resolve(true);
   },
-  switchRendition: (to: { codecs: string }) => {
+  switchRendition: (_channel: string, to: { codecs: string }) => {
     switches.push(to.codecs);
     return switchable ? { prev: { name: '1440p60' }, wasAuto: false } : null;
   },
@@ -20,7 +20,7 @@ await mock.module('../../src/player/player', () => ({
 }));
 
 await mock.module('../../src/player/observer', () => ({
-  setBreakActive: (active: boolean) => breakActiveCalls.push(active),
+  setBreakActive: (channel: string, active: boolean) => breakActiveCalls.push(`${channel} ${active}`),
 }));
 
 const { M3U8Processor, markAdSegments, liveNumbered } = await import('../../src/hls/m3u8-processor');
@@ -227,7 +227,7 @@ describe('ad break bookkeeping', () => {
     proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
     await proc.handleMediaPlaylist(AVC_URL, AD);
     await proc.handleMediaPlaylist(AVC_URL, CLEAN);
-    expect(breakActiveCalls).toEqual([true, false]);
+    expect(breakActiveCalls).toEqual(['testchannel true', 'testchannel false']);
   });
 });
 

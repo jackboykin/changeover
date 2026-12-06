@@ -1,5 +1,5 @@
 import { trace } from '../trace';
-import { hardFlush, playerOf } from './player';
+import { hardFlush, playerOf, videoOf } from './player';
 
 const SAMPLE_INTERVAL_MS = 1000;
 const BREAK_TRAILING_MS = 30_000;
@@ -15,10 +15,10 @@ const PROGRESS_MIN_S = (RECOVERY_RETRY_MS / 1000) * 0.25;
 // A return freeze can raise no event at all, so the sampler arms the ladder itself.
 const FREEZE_TICKS = 2;
 
-let breakActive = false;
-let stopSamplingAt = 0;
+const seams = new Map<string, number>();
 let timer: ReturnType<typeof setInterval> | null = null;
-let last: { v: HTMLVideoElement; t: number; still: number } | null = null;
+const stills = new WeakMap<HTMLVideoElement, { t: number; still: number }>();
+const laddered = new WeakSet<HTMLVideoElement>();
 
 function bufferAhead(v: HTMLVideoElement): number {
   const b = v.buffered;
@@ -55,22 +55,24 @@ function videoState(v: HTMLVideoElement | null): Record<string, unknown> {
   };
 }
 
-function tick(): void {
-  if (!inSeamWindow()) {
-    if (timer !== null) clearInterval(timer);
-    timer = null;
-    return;
-  }
-  sample(document.querySelector('video'));
+function inSeam(channel: string): boolean {
+  return (seams.get(channel) ?? 0) > Date.now();
 }
 
-export function sample(v: HTMLVideoElement | null): void {
-  trace('sample', 'tick', { inBreak: breakActive, ...videoState(v) });
-  if (!v) return;
+function tick(): void {
+  for (const channel of seams.keys()) {
+    if (inSeam(channel)) sample(channel);
+    else seams.delete(channel);
+  }
+  if (seams.size === 0 && timer !== null) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
 
-  const still = last?.v === v && last.t === v.currentTime && !v.ended ? last.still + 1 : 0;
-  last = { v, t: v.currentTime, still };
-  if (still === FREEZE_TICKS && !held(v)) arm(v, 'freeze');
+export function setBreakActive(channel: string, active: boolean): void {
+  seams.set(channel, active ? Infinity : Date.now() + BREAK_TRAILING_MS);
+  timer ??= setInterval(tick, SAMPLE_INTERVAL_MS);
 }
 
 // The player's pause flag is set by a pause through its API, and left clear when the player parks
@@ -79,35 +81,31 @@ function held(v: HTMLVideoElement): boolean {
   return v.paused && playerOf(v)?.isPaused?.() === true;
 }
 
-function inSeamWindow(): boolean {
-  return breakActive || Date.now() < stopSamplingAt;
-}
+export function sample(channel: string): void {
+  const v = videoOf(channel);
+  trace('sample', 'tick', { channel, inBreak: seams.get(channel) === Infinity, ...videoState(v) });
+  if (!v) return;
 
-export function setBreakActive(active: boolean): void {
-  breakActive = active;
-  if (active) {
-    stopSamplingAt = Infinity;
-    timer ??= setInterval(tick, SAMPLE_INTERVAL_MS);
-  } else {
-    stopSamplingAt = Date.now() + BREAK_TRAILING_MS;
-  }
+  const prev = stills.get(v);
+  const still = prev?.t === v.currentTime && !v.ended ? prev.still + 1 : 0;
+  stills.set(v, { t: v.currentTime, still });
+  if (still === FREEZE_TICKS && !held(v)) arm(v, channel, 'freeze');
 }
-
-let ladderTarget: HTMLVideoElement | null = null;
 
 // 'waiting' fires about once a second while stalled, so one ladder per element.
-function arm(video: HTMLVideoElement, type: string): void {
-  const armed = ladderTarget !== video && inSeamWindow();
+function arm(video: HTMLVideoElement, channel: string, type: string): void {
+  const armed = !laddered.has(video);
   trace('stall', 'event', {
     type,
-    inBreak: breakActive,
+    channel,
+    inBreak: seams.get(channel) === Infinity,
     armed,
     videos: document.querySelectorAll('video').length,
     ...videoState(video),
   });
   if (!armed) return;
-  ladderTarget = video;
-  recover(video, { taken: 0, looks: 0, lastT: video.currentTime });
+  laddered.add(video);
+  recover(video, channel, { taken: 0, looks: 0, lastT: video.currentTime });
 }
 
 interface Look {
@@ -122,26 +120,26 @@ interface Ending {
   data?: Record<string, unknown>;
 }
 
-function recover(target: HTMLVideoElement, look: Look): void {
+function recover(target: HTMLVideoElement, channel: string, look: Look): void {
   const delay = look.taken === 0 && look.looks === 0 ? RECOVERY_FIRST_LOOK_MS : RECOVERY_RETRY_MS;
   setTimeout(() => {
     let next: Look | Ending;
     try {
-      next = step(target, look);
+      next = step(target, channel, look);
     } catch (err) {
       next = { ev: 'threw', data: { err: String(err) } };
     }
     if ('ev' in next) {
       if (next.ev !== null) trace('recover', next.ev, next.data);
-      if (ladderTarget === target) ladderTarget = null;
+      laddered.delete(target);
     } else {
-      recover(target, next);
+      recover(target, channel, next);
     }
   }, delay);
 }
 
-function step(target: HTMLVideoElement, { taken, looks, lastT }: Look): Look | Ending {
-  const v = document.querySelector('video');
+function step(target: HTMLVideoElement, channel: string, { taken, looks, lastT }: Look): Look | Ending {
+  const v = videoOf(channel);
   if (v !== target) return { ev: null };
   const end = (ev: string, extra: Record<string, unknown> = {}): Ending => ({
     ev,
@@ -177,7 +175,7 @@ function step(target: HTMLVideoElement, { taken, looks, lastT }: Look): Look | E
   trace('recover', action, { taken: level, looks, action, ...videoState(v) });
 
   if (action === 'ivs-flush') {
-    void hardFlush().then((acted) => {
+    void hardFlush(channel).then((acted) => {
       if (!acted) v.play().catch(() => {});
     });
   } else {
@@ -190,25 +188,12 @@ function step(target: HTMLVideoElement, { taken, looks, lastT }: Look): Look | E
 const STALL_EVENTS = ['waiting', 'stalled', 'error'] as const;
 
 function onStall(e: Event): void {
-  arm(e.target as HTMLVideoElement, e.type);
+  for (const channel of seams.keys()) {
+    if (inSeam(channel) && videoOf(channel) === e.target) arm(e.target as HTMLVideoElement, channel, e.type);
+  }
 }
 
 export function installObserver(): void {
-  let attached: HTMLVideoElement | null = null;
-
-  const attach = (): void => {
-    const video = document.querySelector('video');
-    if (video === attached) return;
-    for (const type of STALL_EVENTS) attached?.removeEventListener(type, onStall);
-    attached = video;
-    if (!video) {
-      trace('player', 'video-lost', {});
-      return;
-    }
-    for (const type of STALL_EVENTS) video.addEventListener(type, onStall);
-    trace('player', 'video-found', {});
-  };
-
-  attach();
-  new MutationObserver(attach).observe(document.body, { childList: true, subtree: true });
+  // Media events don't bubble, so they are caught on the document as they pass down.
+  for (const type of STALL_EVENTS) document.addEventListener(type, onStall, true);
 }

@@ -252,7 +252,6 @@ if (hlsErrors.length > 0) {
     console.log(`    ${d['status']}  ${d['isMaster'] ? 'master' : 'media '}  ${d['url']}`);
   }
 }
-console.log(`  video found/lost  ${count('player', 'video-found')}/${count('player', 'video-lost')}`);
 
 console.log(`\nother signals:`);
 console.log(

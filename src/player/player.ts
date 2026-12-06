@@ -29,19 +29,34 @@ export function playerOf(video: Element): IVSPlayer | null {
   return null;
 }
 
-function findIVSPlayer(): IVSPlayer | null {
-  const video = document.querySelector('video');
+function pathOf(ivs: IVSPlayer): string {
+  try {
+    return ivs.getPath();
+  } catch {
+    return '';
+  }
+}
+
+export function videoOf(channel: string): HTMLVideoElement | null {
+  for (const video of document.querySelectorAll('video')) {
+    const ivs = playerOf(video);
+    if (ivs && channelFromUsherUrl(pathOf(ivs)) === channel) return video;
+  }
+  return null;
+}
+
+function playerFor(channel: string): IVSPlayer | null {
+  const video = videoOf(channel);
   return video && playerOf(video);
 }
 
 // Moves the player onto its own rendition in a backup's format, so the seam becomes a rendition
 // switch the player performs and handles itself. Returns what to hand back when the break ends.
-export function switchRendition(target: {
-  codecs: string;
-  width: number;
-  height: number;
-}): QualitySnapshot | null {
-  const ivs = findIVSPlayer();
+export function switchRendition(
+  channel: string,
+  target: { codecs: string; width: number; height: number },
+): QualitySnapshot | null {
+  const ivs = playerFor(channel);
   try {
     const codec = videoCodec(target.codecs);
     const to = ivs
@@ -66,8 +81,8 @@ export function switchRendition(target: {
   }
 }
 
-export function handBack(snapshot: QualitySnapshot): void {
-  const ivs = findIVSPlayer();
+export function handBack(channel: string, snapshot: QualitySnapshot): void {
+  const ivs = playerFor(channel);
   if (ivs) restoreQuality(ivs, snapshot);
 }
 
@@ -114,15 +129,23 @@ function restoreQuality(ivs: IVSPlayer, { prev, wasAuto }: QualitySnapshot): voi
   }
 }
 
-function verifyFlush(ivs: IVSPlayer, attempt: number, snapshot: QualitySnapshot, tries = 1): void {
+interface Flush {
+  channel: string;
+  video: HTMLVideoElement;
+  ivs: IVSPlayer;
+  attempt: number;
+  snapshot: QualitySnapshot;
+}
+
+function verifyFlush(flush: Flush, tries = 1): void {
+  const { channel, video, ivs, attempt, snapshot } = flush;
   setTimeout(() => {
-    const video = document.querySelector('video');
-    const rs = video?.readyState ?? -1;
+    const rs = video.readyState;
     const state = {
       attempt,
       readyState: rs,
       ms: tries * FLUSH_VERIFY_POLL_MS,
-      t: video ? Number(video.currentTime.toFixed(2)) : -1,
+      t: Number(video.currentTime.toFixed(2)),
     };
     if (rs >= FLUSH_READY_RS) {
       trace('player', 'flush-verify', { action: 'ok', ...state });
@@ -130,19 +153,15 @@ function verifyFlush(ivs: IVSPlayer, attempt: number, snapshot: QualitySnapshot,
       return;
     }
     if (tries * FLUSH_VERIFY_POLL_MS < FLUSH_DEADLINE_MS) {
-      verifyFlush(ivs, attempt, snapshot, tries + 1);
+      verifyFlush(flush, tries + 1);
       return;
     }
     trace('player', 'flush-verify', { action: 'DEAD', ...state });
-    if (attempt === 0) void hardFlush(1, snapshot);
+    if (attempt === 0) void hardFlush(channel, 1, snapshot);
   }, FLUSH_VERIFY_POLL_MS);
 }
 
-async function mintFor(channel: string | null): Promise<string | null> {
-  if (!channel) {
-    trace('player', 'mint', { flavor: 'NO-CHANNEL' });
-    return null;
-  }
+async function mintFor(channel: string): Promise<string | null> {
   try {
     return (await mintFreshPath?.(channel)) ?? null;
   } catch (err) {
@@ -151,24 +170,17 @@ async function mintFor(channel: string | null): Promise<string | null> {
   }
 }
 
-export async function hardFlush(attempt = 0, snapshot?: QualitySnapshot): Promise<boolean> {
-  const ivs = findIVSPlayer();
-  if (!ivs) {
-    trace('player', 'reload', { action: 'ivs-not-found' });
+export async function hardFlush(channel: string, attempt = 0, snapshot?: QualitySnapshot): Promise<boolean> {
+  const video = videoOf(channel);
+  const ivs = video && playerOf(video);
+  if (!video || !ivs) {
+    trace('player', 'reload', { action: 'ivs-not-found', channel });
     return false;
   }
   const quality = snapshot ?? snapshotQuality(ivs);
-
-  let current = '';
-  try {
-    current = ivs.getPath();
-  } catch {}
-
-  // Keyed by the player's own channel: a multiview page holds masters for several.
-  const channel = channelFromUsherUrl(current);
   const fresh = attempt > 0 ? await mintFor(channel) : null;
 
-  const target = fresh ?? current;
+  const target = fresh ?? pathOf(ivs);
   if (!target) {
     trace('player', 'reload', { action: 'no-path' });
     return false;
@@ -183,6 +195,6 @@ export async function hardFlush(attempt = 0, snapshot?: QualitySnapshot): Promis
     return false;
   }
 
-  verifyFlush(ivs, attempt, quality);
+  verifyFlush({ channel, video, ivs, attempt, snapshot: quality });
   return true;
 }

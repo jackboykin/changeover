@@ -234,7 +234,7 @@ export class M3U8Processor {
     const from = this.backupManager.served(info.channelName);
     if (from && !bt.seam && mediaFormat(backup, from.codecs) !== mediaFormat(text, variant.codecs)) {
       bt.seam = true;
-      bt.handBack = switchRendition(from);
+      bt.handBack = switchRendition(info.channelName, from);
     }
     return { served: backup, hit: true, ms, marked: 0 };
   }
@@ -253,7 +253,7 @@ export class M3U8Processor {
     };
     trace('break', 'start', { breakId: info.break.id, channel: info.channelName, codec });
     captureBody('break-open', renditionName(variant), raw);
-    setBreakActive(true);
+    setBreakActive(info.channelName, true);
   }
 
   private closeBreak(info: ChannelStreamInfo, variant: StreamVariant, raw: string): void {
@@ -264,8 +264,8 @@ export class M3U8Processor {
 
     // A seam leaves the player's audio timeline out of sync on the return. Handing back the
     // rendition the player left is a switch it handles; a reload resets it when no switch was made.
-    if (rendition) handBack(rendition);
-    else if (counts.seam) void hardFlush();
+    if (rendition) handBack(info.channelName, rendition);
+    else if (counts.seam) void hardFlush(info.channelName);
 
     const now = Date.now();
     const summary = {
@@ -279,7 +279,7 @@ export class M3U8Processor {
     trace('break', 'end', summary);
     recordBreakSummary(summary);
     captureBody('break-close', renditionName(variant), raw);
-    setBreakActive(false);
+    setBreakActive(info.channelName, false);
   }
 
   private evictStaleStreams(): void {
