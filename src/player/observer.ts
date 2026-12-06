@@ -46,7 +46,10 @@ export function gapJumpTarget(ranges: ReadonlyArray<readonly [number, number]>, 
 
 function videoState(v: HTMLVideoElement | null): Record<string, unknown> {
   if (!v) return { video: false };
+  const ivs = playerOf(v);
   return {
+    player: ivs?.getState?.(),
+    held: ivs?.isPaused?.(),
     t: Number(v.currentTime.toFixed(2)),
     ahead: Number(bufferAhead(v).toFixed(2)),
     paused: v.paused,
