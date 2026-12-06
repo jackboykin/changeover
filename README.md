@@ -71,7 +71,14 @@ bun run scripts/analyze-trace.ts TRACE_FILE
 
 `TRACE_FILE` is the path to the log.
 
-To publish a release, raise `version` in `package.json` and push the commit to `master`. The
-workflow tests and builds the script, then tags the commit and attaches the script to a GitHub
-release. A push that leaves the version alone only runs the checks. Userscript managers update only
-when the version goes up.
+To publish a release, raise `version` in `package.json`, commit it, and push a signed tag that
+names it:
+
+```sh
+git tag -s v0.1.1 -m v0.1.1
+git push origin master v0.1.1
+```
+
+The workflow checks that a key in `.github/allowed_signers` signed the tag and that the tag matches
+`version`, then tests and builds the script and attaches it to a GitHub release. Userscript managers update only when the version
+goes up.

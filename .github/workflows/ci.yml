@@ -3,6 +3,7 @@ name: ci
 on:
   push:
     branches: [master]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -25,25 +26,23 @@ jobs:
           name: userscript
           path: dist/changeover.user.js
 
-  # A push that raises the version publishes it. Any other push only runs the checks.
   release:
     needs: check
-    if: github.event_name == 'push'
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
+      - name: Check the tag is signed and names the package version
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag "$TAG"
+          test "$TAG" = "v$(jq -r .version package.json)"
       - uses: actions/download-artifact@v8
         with:
           name: userscript
-      - name: Release the version if it is new
-        run: |
-          tag="v$(jq -r .version package.json)"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "$tag is already released"
-          else
-            gh release create "$tag" changeover.user.js --target "$GITHUB_SHA" --title "$tag" --generate-notes
-          fi
+      - run: gh release create "$TAG" changeover.user.js --verify-tag --title "$TAG" --generate-notes
