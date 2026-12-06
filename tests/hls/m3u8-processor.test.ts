@@ -108,6 +108,17 @@ describe('clean playback', () => {
     expect(decisions()[0]!.data).toMatchObject({ inAd: false });
   });
 
+  it('drops the multi-format ad cue that opens a picture-by-picture ad panel', async () => {
+    const proc = makeProcessor(deadFetch);
+    proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
+    const cued = CLEAN.replace(
+      '#EXTINF',
+      '#EXT-X-DATERANGE:ID="maf-ad-1",CLASS="twitch-maf-ad",PLANNED-DURATION=60.000\n#EXTINF',
+    );
+
+    expect(await proc.handleMediaPlaylist(AVC_URL, cued)).toBe(CLEAN);
+  });
+
   it('serves the master untouched', () => {
     const proc = makeProcessor(deadFetch);
     expect(proc.handleMasterPlaylist(MASTER_URL, HEVC_MASTER)).toBe(HEVC_MASTER);

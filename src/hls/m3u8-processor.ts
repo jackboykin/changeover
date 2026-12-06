@@ -85,6 +85,13 @@ export function liveNumbered(text: string): string {
   return text.replace(MEDIA_SEQUENCE_TAG + media, MEDIA_SEQUENCE_TAG + live);
 }
 
+// This cue makes the page open a picture-by-picture ad beside the stream.
+const MAF_CUE_RE = /^#EXT-X-DATERANGE:[^\n]*CLASS="twitch-maf-ad"[^\n]*\n?/gmu;
+
+function withoutMafCue(text: string): string {
+  return text.includes('twitch-maf-ad') ? text.replaceAll(MAF_CUE_RE, '') : text;
+}
+
 let nextBreakId = 1;
 
 function renditionName(v: StreamVariant): string {
@@ -187,7 +194,7 @@ export class M3U8Processor {
     if (!inAd && info.break) this.closeBreak(info, variant, text);
 
     const poll = inAd ? await this.serveBreak(text, info, variant) : null;
-    const served = liveNumbered(poll?.served ?? text);
+    const served = liveNumbered(withoutMafCue(poll?.served ?? text));
     if (opened && poll?.hit === true) captureBody('break-served', renditionName(variant), served);
 
     trace('poll', 'decision', {
