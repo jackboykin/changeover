@@ -378,23 +378,42 @@ describe('regressions', () => {
     expect(flushes).toBe(1);
   });
 
-  it('blanks low-latency ad hints, which the player fetches before any #EXTINF', async () => {
-    const LL_AD = [
+  it('blanks an ad prefetch, which the player fetches before any #EXTINF', async () => {
+    const AD_PREFETCH = [
       '#EXTM3U',
       '#EXT-X-DATERANGE:CLASS="twitch-stitched-ad"',
       '#EXTINF:2.000,',
       'ad1.ts',
-      '#EXT-X-PRELOAD-HINT:TYPE=PART,URI="https://cdn.example/adsquared/ad-part.ts"',
       '#EXT-X-TWITCH-PREFETCH:https://cdn.example/adsquared/ad-next.ts',
     ].join('\n');
 
     const proc = makeProcessor(deadFetch);
     proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
-    const out = await proc.handleMediaPlaylist(AVC_URL, LL_AD);
+    const out = await proc.handleMediaPlaylist(AVC_URL, AD_PREFETCH);
 
     expect(out).not.toContain('ad-next.ts');
-    expect(out).not.toContain('ad-part.ts');
     expect(proc.adSegments().has('https://cdn.example/adsquared/ad-next.ts')).toBe(true);
+  });
+
+  it('leaves the live prefetch in the tail of a break alone', async () => {
+    const TAIL = [
+      '#EXTM3U',
+      '#EXT-X-DATERANGE:ID="source-1",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="Amazon"',
+      '#EXT-X-DATERANGE:CLASS="twitch-stitched-ad"',
+      '#EXTINF:2.000,Amazon|1',
+      'ad1.ts',
+      '#EXT-X-DATERANGE:ID="source-2",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="live"',
+      '#EXTINF:2.000,live',
+      'live1.ts',
+      '#EXT-X-TWITCH-PREFETCH:https://video-edge.example/live2.ts',
+    ].join('\n');
+
+    const proc = makeProcessor(deadFetch);
+    proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
+    const out = await proc.handleMediaPlaylist(AVC_URL, TAIL);
+
+    expect(out).toContain('#EXT-X-TWITCH-PREFETCH:https://video-edge.example/live2.ts');
+    expect([...proc.adSegments()]).toEqual(['ad1.ts']);
   });
 
   it('catches an ad segment tagged ,live by its ad-CDN url', async () => {

@@ -73,8 +73,6 @@ export function digestPlaylist(text: string) {
     stitched: text.includes(AD_SIGNIFIER),
     maf: text.includes('twitch-maf-ad'),
     prefetch: 0,
-    preloadHints: 0,
-    parts: 0,
     discontinuities: 0,
     mediaSeq: headerInt(text, MEDIA_SEQUENCE_TAG),
   };
@@ -85,10 +83,6 @@ export function digestPlaylist(text: string) {
       if (line.includes(',live')) digest.live++;
     } else if (line.startsWith('#EXT-X-TWITCH-PREFETCH:')) {
       digest.prefetch++;
-    } else if (line.startsWith('#EXT-X-PRELOAD-HINT:')) {
-      digest.preloadHints++;
-    } else if (line.startsWith('#EXT-X-PART:')) {
-      digest.parts++;
     } else if (line.startsWith('#EXT-X-DISCONTINUITY')) {
       digest.discontinuities++;
     }

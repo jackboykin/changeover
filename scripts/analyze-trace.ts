@@ -275,8 +275,8 @@ if (passthrough.length + unmatched.length > 0) {
 }
 
 const hintPolls = decisions.filter((e) => {
-  const d = e.data?.['digest'] as { prefetch?: number; preloadHints?: number; parts?: number } | undefined;
-  return (d?.prefetch ?? 0) + (d?.preloadHints ?? 0) + (d?.parts ?? 0) > 0;
+  const d = e.data?.['digest'] as { prefetch?: number } | undefined;
+  return (d?.prefetch ?? 0) > 0;
 });
 console.log(
   `  polls carrying LL hints   ${hintPolls.length}/${decisions.length}${hintPolls.length > 0 ? '  ← low-latency HLS IS in use here; re-check hint handling on clean polls' : ''}`,

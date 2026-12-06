@@ -19,8 +19,7 @@ import { trace, digestPlaylist, captureBody, recordBreakSummary } from '../trace
 const STREAM_INFO_TTL_MS = 15 * 60_000;
 const AD_REPLACEMENT_URL = 'https://twitch.tv';
 const PREFETCH_TAG = '#EXT-X-TWITCH-PREFETCH:';
-const PRELOAD_HINT_TAG = '#EXT-X-PRELOAD-HINT:';
-const PART_TAG = '#EXT-X-PART:';
+const DATERANGE_TAG = '#EXT-X-DATERANGE:';
 
 const TRACKING_URL_RE = /(X-TV-TWITCH-AD-[A-Z0-9-]+=")https?:\/\/[^"]*/gu;
 // Emptied rather than removed: an empty list makes the player skip verification setup.
@@ -28,47 +27,38 @@ const VERIFICATIONS_RE = /(X-TV-TWITCH-AD-ADVERIFICATIONS=")[^"]*/u;
 
 const AD_CDN_URL = /\/adsquared\/|\/_404\/|\/processing/u;
 
-function uriOf(line: string, tag: string): string {
-  return parseAttributes(line.slice(tag.length))['URI'] ?? '';
-}
-
 // Live segments are tagged ,live and never come from an ad CDN; everything else is an ad.
-// Low-latency hints are blanked, since the player fetches them before reading any #EXTINF.
+// A prefetch is fetched before any #EXTINF is read, so one from an ad source is blanked. It
+// follows the last declared source, which is live again in the tail of a break.
 export function markAdSegments(text: string, adSegments: Set<string>): { text: string; marked: number } {
   const hasTracking = text.includes('X-TV-TWITCH-AD-');
   const lines = text.split(/\r?\n/u);
   const lastIdx = lines.length - 1;
   let marked = 0;
   let changed = hasTracking;
+  let liveSource = false;
 
   for (let i = 0; i < lines.length; i++) {
-    let line = lines[i]!;
+    const line = lines[i]!;
 
-    if (hasTracking && line.startsWith('#EXT-X-DATERANGE')) {
-      line = line.replaceAll(TRACKING_URL_RE, '$1' + AD_REPLACEMENT_URL).replace(VERIFICATIONS_RE, '$1');
-      lines[i] = line;
-    }
-
-    if (i < lastIdx && line.startsWith('#EXTINF')) {
+    if (line.startsWith(DATERANGE_TAG)) {
+      const source = parseAttributes(line.slice(DATERANGE_TAG.length))['X-TV-TWITCH-STREAM-SOURCE'];
+      if (source !== undefined) liveSource = source === 'live';
+      if (hasTracking) {
+        lines[i] = line
+          .replaceAll(TRACKING_URL_RE, '$1' + AD_REPLACEMENT_URL)
+          .replace(VERIFICATIONS_RE, '$1');
+      }
+    } else if (i < lastIdx && line.startsWith('#EXTINF')) {
       const segUrl = lines[i + 1]!;
       if (!line.includes(',live') || AD_CDN_URL.test(segUrl)) {
         adSegments.add(segUrl);
         marked++;
       }
-    } else if (line.startsWith(PREFETCH_TAG) || line.startsWith(PRELOAD_HINT_TAG)) {
-      const hintUrl = line.startsWith(PREFETCH_TAG)
-        ? line.slice(PREFETCH_TAG.length).trim()
-        : uriOf(line, PRELOAD_HINT_TAG);
-      if (hintUrl) adSegments.add(hintUrl);
+    } else if (line.startsWith(PREFETCH_TAG) && !liveSource) {
+      adSegments.add(line.slice(PREFETCH_TAG.length).trim());
       lines[i] = '';
       changed = true;
-    } else if (line.startsWith(PART_TAG)) {
-      const uri = uriOf(line, PART_TAG);
-      if (uri && (adSegments.has(uri) || AD_CDN_URL.test(uri))) {
-        adSegments.add(uri);
-        lines[i] = '';
-        changed = true;
-      }
     }
   }
 

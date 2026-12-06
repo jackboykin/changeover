@@ -57,7 +57,7 @@ describe('trace ring tiers', () => {
 });
 
 describe('digestPlaylist', () => {
-  it('fingerprints segments, hints, and discontinuities', () => {
+  it('fingerprints segments, prefetches, and discontinuities', () => {
     const m3u8 = [
       '#EXTM3U',
       '#EXT-X-MEDIA-SEQUENCE:1234',
@@ -67,8 +67,6 @@ describe('digestPlaylist', () => {
       '#EXT-X-DISCONTINUITY',
       '#EXTINF:2.001,',
       'ad1.ts',
-      '#EXT-X-PART:DURATION=0.5,URI="part1.ts"',
-      '#EXT-X-PRELOAD-HINT:TYPE=PART,URI="part2.ts"',
       '#EXT-X-TWITCH-PREFETCH:https://example.com/next.ts',
     ].join('\n');
     expect(digestPlaylist(m3u8)).toEqual({
@@ -78,8 +76,6 @@ describe('digestPlaylist', () => {
       stitched: true,
       maf: false,
       prefetch: 1,
-      preloadHints: 1,
-      parts: 1,
       discontinuities: 1,
       mediaSeq: 1234,
     });
