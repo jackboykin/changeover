@@ -3,12 +3,16 @@ import { describe, it, expect, mock, beforeEach, afterEach, setSystemTime } from
 let ivsAvailable = true;
 let ivsPaused = false;
 let channelVideo: unknown = null;
+let ivsPlay = mock(() => {});
+const ivsPlayThrough = (): void => {
+  ivsPlay();
+};
 
 const hardFlushMock = mock(() => Promise.resolve(ivsAvailable));
 
 await mock.module('../../src/player/player', () => ({
   hardFlush: hardFlushMock,
-  playerOf: () => ({ isPaused: () => ivsPaused }),
+  playerOf: () => (ivsAvailable ? { isPaused: () => ivsPaused, play: ivsPlayThrough } : null),
   videoOf: () => channelVideo,
 }));
 
@@ -119,6 +123,7 @@ describe('stall recovery integration', () => {
     ivsAvailable = true;
     ivsPaused = false;
     hardFlushMock.mockClear();
+    ivsPlay = mock(() => {});
   });
 
   afterEach(() => {
@@ -143,6 +148,8 @@ describe('stall recovery integration', () => {
 
     expect(recoverActions()).toEqual(['play', 'play', 'play', 'ivs-flush', 'gave-up']);
     expect(hardFlushMock).toHaveBeenCalledTimes(1);
+    expect(ivsPlay).toHaveBeenCalledTimes(3);
+    expect(video.play).not.toHaveBeenCalled();
     expect(video.currentTime).toBe(88.7);
   });
 
@@ -159,25 +166,24 @@ describe('stall recovery integration', () => {
     video.dispatch('waiting');
 
     expect(recoverActions()).toEqual([]);
-    expect(video.play).not.toHaveBeenCalled();
+    expect(ivsPlay).not.toHaveBeenCalled();
   });
 
-  it('does not kick a paused element holding buffer', () => {
+  it('plays a parked element even with buffer ahead', () => {
     video = makeVideo({ buffered: { length: 1, start: () => 0, end: () => 96.7 } });
     installFakeDom(video);
     installObserver();
 
     video.dispatch('waiting');
 
-    expect(recoverActions()).toEqual([]);
-    expect(video.play).not.toHaveBeenCalled();
+    expect(recoverActions()[0]).toBe('play');
+    expect(ivsPlay).toHaveBeenCalled();
   });
 
   it('stops the moment the element resumes playing', () => {
     video = makeVideo();
-    video.play = mock(() => {
+    ivsPlay = mock(() => {
       video.paused = false;
-      return Promise.resolve();
     });
     installFakeDom(video);
     installObserver();
@@ -196,7 +202,7 @@ describe('stall recovery integration', () => {
     video.dispatch('waiting');
 
     expect(recoverActions()).toEqual([]);
-    expect(video.play).not.toHaveBeenCalled();
+    expect(ivsPlay).not.toHaveBeenCalled();
   });
 
   it('falls back to play() when the flush cannot drive IVS', async () => {
@@ -230,7 +236,7 @@ describe('stall recovery integration', () => {
     video.dispatch('waiting');
 
     expect(recoverActions()).toEqual([]);
-    expect(video.play).not.toHaveBeenCalled();
+    expect(ivsPlay).not.toHaveBeenCalled();
   });
 
   it("leaves another channel's player alone during a break", () => {
@@ -254,7 +260,7 @@ describe('stall recovery integration', () => {
 
     expect(video.currentTime).toBeCloseTo(1228.1);
     expect(recoverActions()).toEqual(['gap-jump', 'settled']);
-    expect(video.play).not.toHaveBeenCalled();
+    expect(ivsPlay).not.toHaveBeenCalled();
     expect(hardFlushMock).not.toHaveBeenCalled();
   });
 
@@ -262,15 +268,14 @@ describe('stall recovery integration', () => {
     video = makeVideo();
     installFakeDom(video);
     installObserver();
-    video.play = mock(() => {
+    ivsPlay = mock(() => {
       video.dispatch('waiting');
-      return Promise.resolve();
     });
 
     video.dispatch('waiting');
 
     expect(recoverActions()).toEqual(['play', 'play', 'play', 'ivs-flush', 'gave-up']);
-    expect(video.play).toHaveBeenCalledTimes(3);
+    expect(ivsPlay).toHaveBeenCalledTimes(3);
     const stalls = traceEntries().filter((e) => e.cat === 'stall');
     expect(stalls.length).toBeGreaterThan(1);
     expect(stalls.filter((e) => e.data?.['armed'] === true)).toHaveLength(1);
@@ -280,9 +285,8 @@ describe('stall recovery integration', () => {
     video = makeVideo();
     installFakeDom(video);
     installObserver();
-    video.play = mock(() => {
+    ivsPlay = mock(() => {
       video.currentTime += 1.5;
-      return Promise.resolve();
     });
 
     video.dispatch('waiting');
@@ -291,16 +295,14 @@ describe('stall recovery integration', () => {
     expect(hardFlushMock).not.toHaveBeenCalled();
     expect(recoverActions().filter((e) => e === 'progress').length).toBeGreaterThan(0);
     expect(recoverActions().at(-1)).toBe('gave-up');
-    expect(traceEntries().find((e) => e.ev === 'gave-up')?.data?.['reason']).toBe('looks');
   });
 
   it('still flushes a stream that only crawls — barely moving is not recovering', () => {
     video = makeVideo();
     installFakeDom(video);
     installObserver();
-    video.play = mock(() => {
+    ivsPlay = mock(() => {
       video.currentTime += 0.05;
-      return Promise.resolve();
     });
 
     video.dispatch('waiting');
@@ -345,6 +347,44 @@ describe('stall recovery integration', () => {
 
     expect(freezeEvents()).toHaveLength(1);
     expect(recoverActions()[0]).toBe('play');
+  });
+
+  it('arms again when a freeze outlasts its ladder', () => {
+    video = makeVideo();
+    installFakeDom(video);
+    installObserver();
+
+    for (let i = 0; i < 3; i++) sample('c');
+    expect(recoverActions().at(-1)).toBe('gave-up');
+    sample('c');
+
+    expect(freezeEvents().filter((e) => e.data?.['armed'] === true)).toHaveLength(2);
+  });
+
+  const ahead = (end: number) => ({ length: 1, start: () => 0, end: () => end });
+
+  it('flushes an unpaused freeze with buffer ahead, which the player never sees', () => {
+    video = makeVideo({ paused: false, buffered: ahead(96.7) });
+    installFakeDom(video);
+    installObserver();
+
+    for (let i = 0; i < 3; i++) sample('c');
+
+    expect(recoverActions()[0]).toBe('ivs-flush');
+    expect(hardFlushMock).toHaveBeenCalledTimes(1);
+    expect(ivsPlay).not.toHaveBeenCalled();
+  });
+
+  it('leaves an unpaused freeze with nothing buffered to the player', () => {
+    video = makeVideo({ paused: false });
+    installFakeDom(video);
+    installObserver();
+
+    for (let i = 0; i < 3; i++) sample('c');
+
+    expect(freezeEvents()).toHaveLength(1);
+    expect(hardFlushMock).not.toHaveBeenCalled();
+    expect(ivsPlay).not.toHaveBeenCalled();
   });
 
   it('leaves a pause during a break alone however long it holds', () => {

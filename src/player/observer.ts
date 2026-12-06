@@ -80,24 +80,41 @@ export function adPolled(channel: string): void {
   timer ??= setInterval(tick, SAMPLE_INTERVAL_MS);
 }
 
-// The player's pause flag is set by a pause through its API, and left clear when the player parks
-// its element on a stall.
-function held(v: HTMLVideoElement): boolean {
-  return v.paused && playerOf(v)?.isPaused?.() === true;
-}
-
 export function sample(channel: string): void {
   const v = videoOf(channel);
   trace('sample', 'tick', { channel, ...videoState(v) });
   if (!v) return;
 
   const prev = stills.get(v);
-  const still = prev?.t === v.currentTime && !v.ended ? prev.still + 1 : 0;
+  const still = prev?.t === v.currentTime ? prev.still + 1 : 0;
   stills.set(v, { t: v.currentTime, still });
-  if (still === FREEZE_TICKS && !held(v)) arm(v, channel, 'freeze');
+  if (still >= FREEZE_TICKS && !laddered.has(v) && watched(v)) arm(v, channel, 'freeze');
 }
 
-// 'waiting' fires about once a second while stalled, so one ladder per element.
+// The player's pause flag is set by a pause through its API, and left clear when the player parks
+// its element on a stall, so it and not the element's tells what the viewer wants.
+function watched(v: HTMLVideoElement): boolean {
+  const held = v.paused && playerOf(v)?.isPaused?.() === true;
+  return !held && !v.ended;
+}
+
+function play(v: HTMLVideoElement): void {
+  const ivs = playerOf(v);
+  if (ivs) ivs.play();
+  else v.play().catch(() => {});
+}
+
+// What a look does for an element that has not moved on; null once the viewer is not watching or it
+// plays. The player rebuffers an unpaused element itself, but never sees a freeze with buffer ahead.
+function remedy(v: HTMLVideoElement, level: number): 'gap-jump' | 'play' | 'ivs-flush' | 'wait' | null {
+  if (!watched(v)) return null;
+  if (level >= RECOVERY_MAX_ACTIONS) return 'wait';
+  if (gapJumpTarget(rangesOf(v), v.currentTime) !== null) return 'gap-jump';
+  if (v.paused) return level < RECOVERY_MAX_ACTIONS - 1 ? 'play' : 'ivs-flush';
+  if ((stills.get(v)?.still ?? 0) < FREEZE_TICKS) return null;
+  return bufferAhead(v) < STUCK_BUFFER_S ? 'wait' : 'ivs-flush';
+}
+
 function arm(video: HTMLVideoElement, channel: string, type: string): void {
   const armed = !laddered.has(video);
   trace('stall', 'event', {
@@ -150,7 +167,7 @@ function step(target: HTMLVideoElement, channel: string, { taken, looks, lastT }
     data: { taken, looks, ...extra, ...videoState(v) },
   });
 
-  if (looks >= RECOVERY_MAX_LOOKS) return end('gave-up', { reason: 'looks' });
+  if (looks >= RECOVERY_MAX_LOOKS) return end('gave-up');
 
   let level = taken;
   if (level > 0 && v.currentTime > lastT + PROGRESS_MIN_S) {
@@ -158,35 +175,24 @@ function step(target: HTMLVideoElement, channel: string, { taken, looks, lastT }
     level = 0;
   }
 
-  const stuck = v.paused && !v.ended && bufferAhead(v) < STUCK_BUFFER_S && !held(v);
-  if (!stuck) {
-    // A park before a buffer hole looks unstuck: unpaused, with buffer counted across the hole.
-    if (!v.paused && !v.ended && level < RECOVERY_MAX_ACTIONS) {
-      const jump = gapJumpTarget(rangesOf(v), v.currentTime);
-      if (jump !== null) {
-        trace('recover', 'gap-jump', { taken: level, to: Number(jump.toFixed(2)), ...videoState(v) });
-        v.currentTime = jump;
-        return { taken: level + 1, looks: looks + 1, lastT: jump };
-      }
-    }
-    return taken > 0 ? end('settled') : { ev: null };
-  }
-
-  if (level >= RECOVERY_MAX_ACTIONS) return end('gave-up');
-
-  const action = level === RECOVERY_MAX_ACTIONS - 1 ? 'ivs-flush' : 'play';
-  const at = v.currentTime;
+  const action = remedy(v, level);
+  if (action === null) return taken > 0 ? end('settled') : { ev: null };
+  let at = v.currentTime;
+  if (action === 'wait') return { taken: level, looks: looks + 1, lastT: at };
   trace('recover', action, { taken: level, looks, action, ...videoState(v) });
 
-  if (action === 'ivs-flush') {
-    void hardFlush(channel).then((acted) => {
-      if (!acted) v.play().catch(() => {});
-    });
+  if (action === 'gap-jump') {
+    at = gapJumpTarget(rangesOf(v), at)!;
+    v.currentTime = at;
+  } else if (action === 'play') {
+    play(v);
   } else {
-    v.play().catch(() => {});
+    void hardFlush(channel).then((acted) => {
+      if (!acted) play(v);
+    });
   }
-
-  return { taken: level + 1, looks: looks + 1, lastT: at };
+  // A flush is the last action, as it watches over its own reload.
+  return { taken: action === 'ivs-flush' ? RECOVERY_MAX_ACTIONS : level + 1, looks: looks + 1, lastT: at };
 }
 
 const STALL_EVENTS = ['waiting', 'stalled', 'error'] as const;
