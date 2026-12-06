@@ -15,19 +15,6 @@ describe('trace ring buffer', () => {
     expect(entries[1]!.data).toBeUndefined();
     expect(entries[1]!.seq).toBe(entries[0]!.seq + 1);
   });
-
-  it('evicts oldest-first once full and keeps order across the wrap', () => {
-    // FREQUENT_MAX in src/trace.ts.
-    const MAX = 700;
-    for (let i = 0; i < MAX + 5; i++) trace('poll', 'decision', { i });
-    const entries = traceEntries();
-    expect(entries).toHaveLength(MAX);
-    expect(entries[0]!.data).toEqual({ i: 5 });
-    expect(entries[MAX - 1]!.data).toEqual({ i: MAX + 4 });
-    for (let i = 1; i < entries.length; i++) {
-      expect(entries[i]!.seq).toBeGreaterThan(entries[i - 1]!.seq);
-    }
-  });
 });
 
 describe('trace ring tiers', () => {

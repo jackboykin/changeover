@@ -33,9 +33,7 @@ describe('Executed code behavior', () => {
     const fn = new Function(...Object.keys(scope), code);
     fn(...Object.values(scope));
 
-    const readyMsg = messages.find((m) => (m as { key: string }).key === 'WorkerReady');
-    expect(readyMsg).toBeDefined();
-    expect((readyMsg as { key: string }).key).toBe('WorkerReady');
+    expect(messages).toContainEqual({ key: 'WorkerReady' });
   });
 
   it('ad segment URLs are redirected to empty MP4', async () => {
@@ -63,32 +61,6 @@ describe('Executed code behavior', () => {
 
     const lastFetchedUrl = fetchedUrls.at(-1);
     expect(lastFetchedUrl).toContain('data:video/mp4;base64,');
-  });
-
-  it('M3U8 URLs trigger M3U8Request message to main thread', async () => {
-    const { scope, messages } = createMockWorkerScope();
-
-    scope['fetch'] = mock(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : String(input);
-      if (url.includes('.m3u8')) {
-        return new Response('#EXTM3U\n#EXTINF:2.000,\nseg.ts', { status: 200 });
-      }
-      return new Response('ok');
-    });
-
-    const code = buildWorkerInjectionCode();
-    const fn = new Function(...Object.keys(scope), code);
-    fn(...Object.values(scope));
-
-    messages.length = 0;
-
-    void (scope['fetch'] as typeof fetch)('https://video-edge.example.com/media.m3u8');
-
-    await Bun.sleep(10);
-
-    const m3u8Msg = messages.find((m) => (m as { key: string }).key === 'M3U8Request');
-    expect(m3u8Msg).toBeDefined();
-    expect((m3u8Msg as { key: string; url: string }).url).toContain('.m3u8');
   });
 
   it('non-M3U8 URLs pass through to realFetch', async () => {

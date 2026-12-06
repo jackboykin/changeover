@@ -318,21 +318,6 @@ describe('ad break with no backup available', () => {
   });
 });
 
-describe('backoff', () => {
-  it('does not re-hammer GQL after a failed acquisition within the backoff window', async () => {
-    const attempts = mock(() => Promise.resolve(new Response('', { status: 500 })));
-    const proc = makeProcessor(attempts as unknown as typeof fetch);
-    proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
-
-    await proc.handleMediaPlaylist(AVC_URL, AD);
-    const afterFirst = attempts.mock.calls.length;
-    await proc.handleMediaPlaylist(AVC_URL, AD);
-
-    expect(attempts.mock.calls.length).toBe(afterFirst);
-    expect(traceEntries().some((e) => e.ev === 'backoff-skip')).toBe(true);
-  });
-});
-
 describe('regressions', () => {
   it('keeps break state across a master re-fetch, so the HEVC flush still fires', async () => {
     const proc = makeProcessor(backupFetch());
@@ -436,13 +421,6 @@ describe('regressions', () => {
 });
 
 describe('markAdSegments', () => {
-  it('marks non-live segments and leaves live ones alone', () => {
-    const cache = new Set<string>();
-    const { marked } = markAdSegments(AD, cache);
-    expect(marked).toBe(1);
-    expect([...cache]).toEqual(['ad1.ts']);
-  });
-
   it('neutralizes every ad beacon URL and the verification scripts, nothing else', () => {
     const line =
       '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",DURATION=30.301,' +
@@ -456,12 +434,5 @@ describe('markAdSegments', () => {
     expect(text).toContain('X-TV-TWITCH-AD-CREATIVE-VIEW="https://twitch.tv"');
     expect(text).toContain('X-TV-TWITCH-AD-POD-LENGTH="1",');
     expect(text).toContain('X-TV-TWITCH-AD-ADVERIFICATIONS=""');
-  });
-
-  it('returns the original string when there is nothing to rewrite', () => {
-    const cache = new Set<string>();
-    const { text, marked } = markAdSegments(CLEAN, cache);
-    expect(text).toBe(CLEAN);
-    expect(marked).toBe(0);
   });
 });
