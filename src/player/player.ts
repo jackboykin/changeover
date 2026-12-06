@@ -6,8 +6,6 @@ import { channelFromUsherUrl } from '../utils/url';
 type FiberNode = {
   memoizedProps?: unknown;
   return?: FiberNode | null;
-  child?: FiberNode | null;
-  sibling?: FiberNode | null;
 };
 
 function getFiber(el: Element): FiberNode | null {
@@ -21,28 +19,19 @@ function ivsFromFiber(fiber: FiberNode): IVSPlayer | null {
   return typeof ivs?.load === 'function' && typeof ivs.getPath === 'function' ? (ivs as IVSPlayer) : null;
 }
 
-function findIVSPlayer(): IVSPlayer | null {
-  const video = document.querySelector('video');
-  if (!video) return null;
-
-  let seed: FiberNode | null = null;
-  for (let el: Element | null = video, i = 0; el && !seed && i < 40; el = el.parentElement, i++) {
-    seed = getFiber(el);
-  }
-  if (!seed) return null;
-
-  let root: FiberNode = seed;
-  for (let i = 0; root.return && i < 100; i++) root = root.return;
-
-  const stack: FiberNode[] = [root];
-  for (let visited = 0; stack.length > 0 && visited < 20_000; visited++) {
-    const node = stack.pop()!;
-    const player = ivsFromFiber(node);
+function playerOf(video: Element): IVSPlayer | null {
+  let fiber: FiberNode | null | undefined = null;
+  for (let el: Element | null = video; el && !fiber; el = el.parentElement) fiber = getFiber(el);
+  for (; fiber; fiber = fiber.return) {
+    const player = ivsFromFiber(fiber);
     if (player) return player;
-    if (node.child) stack.push(node.child);
-    if (node.sibling) stack.push(node.sibling);
   }
   return null;
+}
+
+function findIVSPlayer(): IVSPlayer | null {
+  const video = document.querySelector('video');
+  return video && playerOf(video);
 }
 
 // Moves the player onto its own rendition in a backup's format, so the seam becomes a rendition
