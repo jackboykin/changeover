@@ -161,9 +161,7 @@ for (const c of real) {
   } else {
     verdict = `STILL STUCK (no recovery seen in ${c.dumpEndedAfter.toFixed(1)}s)`;
   }
-  console.log(
-    `    ${verdict}  inBreak=${d['inBreak']}  fire{paused=${d['paused']} ahead=${d['ahead']} rs=${d['readyState']}}`,
-  );
+  console.log(`    ${verdict}  fire{paused=${d['paused']} ahead=${d['ahead']} rs=${d['readyState']}}`);
 }
 if (real.length > 0) {
   const clean = real.filter((c) => c.recoveredIn !== null && c.recoveredIn < BLIP_S).length;

@@ -73,8 +73,10 @@ function tick(): void {
   }
 }
 
-export function setBreakActive(channel: string, active: boolean): void {
-  seams.set(channel, active ? Infinity : Date.now() + BREAK_TRAILING_MS);
+// A channel's seam window closes a while after its last ad poll, so it also closes when the
+// viewer leaves mid-break and the polls stop.
+export function adPolled(channel: string): void {
+  seams.set(channel, Date.now() + BREAK_TRAILING_MS);
   timer ??= setInterval(tick, SAMPLE_INTERVAL_MS);
 }
 
@@ -86,7 +88,7 @@ function held(v: HTMLVideoElement): boolean {
 
 export function sample(channel: string): void {
   const v = videoOf(channel);
-  trace('sample', 'tick', { channel, inBreak: seams.get(channel) === Infinity, ...videoState(v) });
+  trace('sample', 'tick', { channel, ...videoState(v) });
   if (!v) return;
 
   const prev = stills.get(v);
@@ -101,7 +103,6 @@ function arm(video: HTMLVideoElement, channel: string, type: string): void {
   trace('stall', 'event', {
     type,
     channel,
-    inBreak: seams.get(channel) === Infinity,
     armed,
     videos: document.querySelectorAll('video').length,
     ...videoState(video),

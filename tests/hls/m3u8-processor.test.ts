@@ -5,7 +5,7 @@ let flushes = 0;
 const switches: string[] = [];
 let switchable = false;
 let handBacks = 0;
-const breakActiveCalls: string[] = [];
+const adPolls: string[] = [];
 
 await mock.module('../../src/player/player', () => ({
   hardFlush: () => {
@@ -20,7 +20,7 @@ await mock.module('../../src/player/player', () => ({
 }));
 
 await mock.module('../../src/player/observer', () => ({
-  setBreakActive: (channel: string, active: boolean) => breakActiveCalls.push(`${channel} ${active}`),
+  adPolled: (channel: string) => adPolls.push(channel),
 }));
 
 const { M3U8Processor, markAdSegments, liveNumbered } = await import('../../src/hls/m3u8-processor');
@@ -93,7 +93,7 @@ beforeEach(() => {
   switches.length = 0;
   switchable = false;
   handBacks = 0;
-  breakActiveCalls.length = 0;
+  adPolls.length = 0;
 });
 
 describe('clean playback', () => {
@@ -104,7 +104,7 @@ describe('clean playback', () => {
 
     expect(out).toBe(CLEAN);
     expect(flushes).toBe(0);
-    expect(breakActiveCalls).toEqual([]);
+    expect(adPolls).toEqual([]);
     expect(decisions()[0]!.data).toMatchObject({ inAd: false });
   });
 
@@ -222,12 +222,13 @@ describe('codec seam (flush at the return)', () => {
 });
 
 describe('ad break bookkeeping', () => {
-  it('brackets the break with observer signals', async () => {
+  it('tells the observer about each ad poll, and only those', async () => {
     const proc = makeProcessor(backupFetch());
     proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
     await proc.handleMediaPlaylist(AVC_URL, AD);
+    await proc.handleMediaPlaylist(AVC_URL, AD);
     await proc.handleMediaPlaylist(AVC_URL, CLEAN);
-    expect(breakActiveCalls).toEqual(['testchannel true', 'testchannel false']);
+    expect(adPolls).toEqual(['testchannel', 'testchannel']);
   });
 });
 

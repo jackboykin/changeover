@@ -13,7 +13,7 @@ import { BackupStreamManager } from './backup-stream';
 import { SITE_FLAVOR } from './usher';
 import { channelFromUsherUrl, normalizeUrl, urlShape } from '../utils/url';
 import { handBack, hardFlush, switchRendition } from '../player/player';
-import { setBreakActive } from '../player/observer';
+import { adPolled } from '../player/observer';
 import { trace, digestPlaylist, captureBody, recordBreakSummary } from '../trace';
 
 const STREAM_INFO_TTL_MS = 15 * 60_000;
@@ -193,6 +193,7 @@ export class M3U8Processor {
 
     if (!inAd && info.break) this.closeBreak(info, variant, text);
 
+    if (inAd) adPolled(info.channelName);
     const poll = inAd ? await this.serveBreak(text, info, variant) : null;
     const served = liveNumbered(withoutMafCue(poll?.served ?? text));
     if (opened && poll?.hit === true) captureBody('break-served', renditionName(variant), served);
@@ -253,7 +254,6 @@ export class M3U8Processor {
     };
     trace('break', 'start', { breakId: info.break.id, channel: info.channelName, codec });
     captureBody('break-open', renditionName(variant), raw);
-    setBreakActive(info.channelName, true);
   }
 
   private closeBreak(info: ChannelStreamInfo, variant: StreamVariant, raw: string): void {
@@ -279,7 +279,6 @@ export class M3U8Processor {
     trace('break', 'end', summary);
     recordBreakSummary(summary);
     captureBody('break-close', renditionName(variant), raw);
-    setBreakActive(info.channelName, false);
   }
 
   private evictStaleStreams(): void {

@@ -12,7 +12,7 @@ await mock.module('../../src/player/player', () => ({
   videoOf: () => channelVideo,
 }));
 
-const { installObserver, gapJumpTarget, setBreakActive, sample } = await import('../../src/player/observer');
+const { installObserver, gapJumpTarget, adPolled, sample } = await import('../../src/player/observer');
 const { clearTrace, traceEntries } = await import('../../src/trace');
 
 const PARK: [number, number][] = [
@@ -111,7 +111,7 @@ describe('stall recovery integration', () => {
       return 0;
     };
     (globalThis as unknown as { setInterval: unknown }).setInterval = () => 0;
-    setBreakActive('c', true);
+    adPolled('c');
   }
 
   beforeEach(() => {
@@ -221,11 +221,10 @@ describe('stall recovery integration', () => {
     });
   }
 
-  it('leaves a stall outside the seam window to twitch', () => {
+  it('leaves a stall to twitch once the ad polls have stopped', () => {
     video = makeVideo();
     installFakeDom(video);
     installObserver();
-    setBreakActive('c', false);
     setSystemTime(new Date(Date.now() + 60_000));
 
     video.dispatch('waiting');
