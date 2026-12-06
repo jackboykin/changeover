@@ -1,7 +1,7 @@
 import type { GQLHeaders } from '../types';
 import { TWITCH_CLIENT_ID, EMPTY_MP4_DATA_URI, GQL_URL } from '../utils/constants';
 import type { M3U8Processor } from '../hls/m3u8-processor';
-import { withBody } from '../utils/response';
+import { createHlsFetch } from './hls-fetch';
 import { normalizeUrl, classifyHlsUrl, urlShape } from '../utils/url';
 import { trace } from '../trace';
 
@@ -20,34 +20,29 @@ export function getGQLHeaders(): GQLHeaders {
 }
 
 export function installFetchHook(processor: M3U8Processor): void {
-  const realFetch = window.fetch;
+  const hlsFetch = createHlsFetch(
+    window.fetch.bind(window),
+    {
+      isAd: (url) => processor.adSegments.has(url),
+      serve: (url, text, isMaster) => processor.serve(url, text, isMaster),
+      trace: (ev, data) => {
+        trace('fetch', ev, data);
+      },
+    },
+    EMPTY_MP4_DATA_URI,
+    classifyHlsUrl,
+    urlShape,
+  );
 
-  window.fetch = function (this: typeof globalThis, input: RequestInfo | URL, init?: RequestInit) {
+  window.fetch = function (input: RequestInfo | URL, init?: RequestInit) {
     const rawUrl = input instanceof Request ? input.url : String(input);
-    const url = normalizeUrl(rawUrl);
-
-    if (url.startsWith(GQL_URL)) {
+    if (normalizeUrl(rawUrl).startsWith(GQL_URL)) {
       const rawHeaders = init?.headers ?? (input instanceof Request ? input.headers : null);
       if (rawHeaders) captureHeaders(rawHeaders);
       const body = init?.body;
       if (typeof body === 'string') captureAccessTokenHash(body);
     }
-
-    if (processor.adSegments.has(rawUrl)) {
-      trace('fetch', 'ad-redirect', { url: urlShape(rawUrl) });
-      return realFetch(EMPTY_MP4_DATA_URI);
-    }
-
-    const { isHls, isMaster } = classifyHlsUrl(url);
-    if (!isHls) return realFetch.call(this, input, init);
-
-    return realFetch.call(this, input, init).then(async (resp: Response) => {
-      if (resp.status !== 200) {
-        trace('fetch', 'hls-status', { isMaster, status: resp.status, url: urlShape(url) });
-        return resp;
-      }
-      return withBody(resp, await processor.serve(url, await resp.text(), isMaster));
-    });
+    return hlsFetch(input, init);
   } as typeof fetch;
 }
 

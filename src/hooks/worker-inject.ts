@@ -1,7 +1,7 @@
 import type { MainToWorkerMessage } from '../types';
 import { EMPTY_MP4_DATA_URI } from '../utils/constants';
-import { withBody } from '../utils/response';
 import { classifyHlsUrl, urlShape } from '../utils/url';
+import { createHlsFetch, type HlsAdapter } from './hls-fetch';
 
 interface WorkerScope {
   addEventListener(
@@ -14,7 +14,7 @@ interface WorkerScope {
 
 // The worker's half of the playlist protocol: it hands each playlist to the page to process, and
 // keeps the ad segment URLs the page sends back. Runs in the worker from its source text.
-function connectToPage(ws: WorkerScope, shape: typeof urlShape) {
+function connectToPage(ws: WorkerScope): HlsAdapter {
   let adSegmentUrls = new Set<string>();
   const pending = new Map<string, (text: string) => void>();
   let nextRequestId = 0;
@@ -30,12 +30,12 @@ function connectToPage(ws: WorkerScope, shape: typeof urlShape) {
     ws.postMessage({ key: 'TraceEvent', cat: 'worker', ev, data });
   };
 
-  const process = (url: string, text: string, isMaster: boolean): Promise<string> =>
+  const serve = (url: string, text: string, isMaster: boolean): Promise<string> =>
     new Promise((resolve) => {
       const id = `r${++nextRequestId}`;
       const timer = setTimeout(() => {
         if (pending.delete(id)) {
-          trace('m3u8-timeout', { isMaster, url: shape(url) });
+          trace('m3u8-timeout', { isMaster });
           resolve(text);
         }
       }, 10_000);
@@ -46,44 +46,23 @@ function connectToPage(ws: WorkerScope, shape: typeof urlShape) {
       ws.postMessage({ key: 'M3U8Request', id, url, text, isMaster });
     });
 
-  return { isAdSegment: (url: string) => adSegmentUrls.has(url), trace, process };
+  return { isAd: (url: string) => adSegmentUrls.has(url), serve, trace };
 }
 
 // Runs in the worker from its source text, so it can only use its arguments.
 function workerMain(
+  makeFetch: typeof createHlsFetch,
+  connect: typeof connectToPage,
   emptyMp4: string,
   classify: typeof classifyHlsUrl,
   shape: typeof urlShape,
-  connect: typeof connectToPage,
-  rebody: typeof withBody,
 ): void {
   const ws = self as unknown as WorkerScope;
-  const page = connect(ws, shape);
-  const realFetch = ws.fetch.bind(ws);
-
-  ws.fetch = async (urlArg: RequestInfo | URL, options?: RequestInit): Promise<Response> => {
-    const rawUrl = urlArg instanceof Request ? urlArg.url : String(urlArg);
-    const url = rawUrl.trimEnd();
-
-    if (page.isAdSegment(url)) {
-      page.trace('ad-redirect', { url: shape(url) });
-      return realFetch(emptyMp4, options);
-    }
-
-    const { isHls, isMaster } = classify(url);
-    if (!isHls) return realFetch(urlArg, options);
-
-    const response = await realFetch(typeof urlArg === 'string' ? url : urlArg, options);
-    if (response.status !== 200) {
-      page.trace('hls-status', { isMaster, status: response.status, url: shape(url) });
-      return response;
-    }
-    return rebody(response, await page.process(url, await response.text(), isMaster));
-  };
+  ws.fetch = makeFetch(ws.fetch.bind(ws), connect(ws), emptyMp4, classify, shape);
   ws.postMessage({ key: 'WorkerReady' });
 }
 
 export function buildWorkerInjectionCode(): string {
-  const args = [JSON.stringify(EMPTY_MP4_DATA_URI), classifyHlsUrl, urlShape, connectToPage, withBody];
+  const args = [createHlsFetch, connectToPage, JSON.stringify(EMPTY_MP4_DATA_URI), classifyHlsUrl, urlShape];
   return `(${workerMain.toString()})(${args.map(String).join(', ')});`;
 }
