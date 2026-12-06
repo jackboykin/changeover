@@ -55,13 +55,10 @@ export function clearTrace(): void {
   bodies.length = 0;
 }
 
-// A raw playlist names the viewing session in its URLs and its long X-TV-TWITCH values (session
-// and ad ids, tokens). Those are cut before the playlist is kept; short values such as the stream
-// source and pod position stay.
 export function scrubPlaylist(playlist: string): string {
   return playlist
     .replaceAll(/https?:\/\/[^\s"]+/gu, (url) => urlShape(url))
-    .replaceAll(/(X-TV-TWITCH-[\w-]+=")[^"]{12,}"/gu, '$1…"');
+    .replaceAll(/(X-[\w-]+=")[^"]{12,}"/gu, '$1…"');
 }
 
 export function captureBody(kind: string, rendition: string, body: string): void {
