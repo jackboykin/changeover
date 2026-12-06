@@ -65,6 +65,7 @@ export interface IVSPlayer {
   load: (url?: string) => void;
   getPath: () => string;
   play: () => void;
+  isPaused?: () => boolean;
   getQuality?: () => IVSQuality | null | undefined;
   getQualities?: () => IVSQuality[];
   setQuality?: (quality: IVSQuality, adaptive?: boolean) => void;

@@ -1,10 +1,14 @@
 import { describe, it, expect, mock, beforeEach, afterEach, setSystemTime } from 'bun:test';
 
 let ivsAvailable = true;
+let ivsPaused = false;
 
 const hardFlushMock = mock(() => Promise.resolve(ivsAvailable));
 
-await mock.module('../../src/player/player', () => ({ hardFlush: hardFlushMock }));
+await mock.module('../../src/player/player', () => ({
+  hardFlush: hardFlushMock,
+  playerOf: () => ({ isPaused: () => ivsPaused }),
+}));
 
 const { installObserver, gapJumpTarget, setBreakActive, sample } = await import('../../src/player/observer');
 const { clearTrace, traceEntries } = await import('../../src/trace');
@@ -118,6 +122,7 @@ describe('stall recovery integration', () => {
   beforeEach(() => {
     clearTrace();
     ivsAvailable = true;
+    ivsPaused = false;
     hardFlushMock.mockClear();
   });
 
@@ -146,7 +151,23 @@ describe('stall recovery integration', () => {
     expect(video.currentTime).toBe(88.7);
   });
 
-  it('does not kick a user pause of a well-buffered stream', () => {
+  function pausedOnPurpose(): FakeVideo {
+    ivsPaused = true;
+    return makeVideo({ currentTime: 0, buffered: { length: 0, start: () => 0, end: () => 0 } });
+  }
+
+  it('leaves a player paused on purpose alone', () => {
+    video = pausedOnPurpose();
+    installFakeDom(video);
+    installObserver();
+
+    video.dispatch('waiting');
+
+    expect(recoverActions()).toEqual([]);
+    expect(video.play).not.toHaveBeenCalled();
+  });
+
+  it('does not kick a paused element holding buffer', () => {
     video = makeVideo({ buffered: { length: 1, start: () => 0, end: () => 96.7 } });
     installFakeDom(video);
     installObserver();
@@ -326,8 +347,8 @@ describe('stall recovery integration', () => {
     expect(recoverActions()[0]).toBe('play');
   });
 
-  it('leaves a user pause alone however long it holds', () => {
-    video = makeVideo({ buffered: { length: 1, start: () => 0, end: () => 96.7 } });
+  it('leaves a pause during a break alone however long it holds', () => {
+    video = pausedOnPurpose();
     installFakeDom(video);
     installObserver();
     setBreakActive(true);

@@ -1,5 +1,5 @@
 import { trace } from '../trace';
-import { hardFlush } from './player';
+import { hardFlush, playerOf } from './player';
 
 const SAMPLE_INTERVAL_MS = 1000;
 const BREAK_TRAILING_MS = 30_000;
@@ -70,8 +70,13 @@ export function sample(v: HTMLVideoElement | null): void {
 
   const still = last?.v === v && last.t === v.currentTime && !v.ended ? last.still + 1 : 0;
   last = { v, t: v.currentTime, still };
-  const userPause = v.paused && bufferAhead(v) >= STUCK_BUFFER_S;
-  if (still === FREEZE_TICKS && !userPause) arm(v, 'freeze');
+  if (still === FREEZE_TICKS && !held(v)) arm(v, 'freeze');
+}
+
+// The player's pause flag is set by a pause through its API, and left clear when the player parks
+// its element on a stall.
+function held(v: HTMLVideoElement): boolean {
+  return v.paused && playerOf(v)?.isPaused?.() === true;
 }
 
 function inSeamWindow(): boolean {
@@ -151,7 +156,7 @@ function step(target: HTMLVideoElement, { taken, looks, lastT }: Look): Look | E
     level = 0;
   }
 
-  const stuck = v.paused && !v.ended && bufferAhead(v) < STUCK_BUFFER_S;
+  const stuck = v.paused && !v.ended && bufferAhead(v) < STUCK_BUFFER_S && !held(v);
   if (!stuck) {
     // A park before a buffer hole looks unstuck: unpaused, with buffer counted across the hole.
     if (!v.paused && !v.ended && level < RECOVERY_MAX_ACTIONS && inSeamWindow()) {

@@ -19,7 +19,7 @@ function ivsFromFiber(fiber: FiberNode): IVSPlayer | null {
   return typeof ivs?.load === 'function' && typeof ivs.getPath === 'function' ? (ivs as IVSPlayer) : null;
 }
 
-function playerOf(video: Element): IVSPlayer | null {
+export function playerOf(video: Element): IVSPlayer | null {
   let fiber: FiberNode | null | undefined = null;
   for (let el: Element | null = video; el && !fiber; el = el.parentElement) fiber = getFiber(el);
   for (; fiber; fiber = fiber.return) {
