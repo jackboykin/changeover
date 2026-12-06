@@ -51,7 +51,7 @@ function fakeNet(master = BACKUP_MASTER) {
   let status = 200;
   let once: { body: string; status: number } | null = null;
 
-  const f = mock((input: RequestInfo | URL) => {
+  const f = mock((input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input);
     if (url.includes('gql')) {
       return Promise.resolve(
@@ -111,6 +111,23 @@ describe('sticky session', () => {
 
     expect(acquires()).toBe(1);
     expect(net.calls().length).toBe(fetches);
+  });
+
+  it("mints backups signed out, so the account's ad break does not follow", async () => {
+    const net = fakeNet();
+    await poll();
+
+    const sent = net
+      .calls()
+      .filter(([input]) => String(input).includes('gql'))
+      .map(([, init]) => Object.keys(init?.headers ?? {}));
+    expect(sent.length).toBeGreaterThan(0);
+    for (const keys of sent) {
+      expect(keys).toContain('Client-ID');
+      expect(keys).not.toContain('Authorization');
+      expect(keys).not.toContain('X-Device-Id');
+      expect(keys).not.toContain('Client-Integrity');
+    }
   });
 
   it('goes to the network when the cached copy has aged out', async () => {

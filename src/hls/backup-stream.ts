@@ -36,8 +36,6 @@ const REFRESH_MS = 1000;
 const STALE_MS = 2500;
 const POLL_IDLE_MS = 6000;
 
-// In priority order. The web flavors carry the full ladder, HEVC included; android is a
-// two-variant floor that has never come back stitched.
 const BACKUP_FLAVORS: readonly TokenFlavor[] = [
   { playerType: 'embed', platform: 'web' },
   { playerType: 'popout', platform: 'web' },
@@ -242,7 +240,7 @@ export class BackupStreamManager {
     flavor: TokenFlavor,
   ): Promise<(Acquired & { stitched: boolean }) | null> {
     try {
-      const masterUrl = await this.mint(target, flavor);
+      const masterUrl = await mintUsherUrl(target, this.guestHeaders(), this.realFetch, flavor);
       if (!masterUrl) return null;
 
       const masterResp = await this.realFetch(masterUrl);
@@ -271,6 +269,11 @@ export class BackupStreamManager {
       });
       return null;
     }
+  }
+
+  // Signed in, every token Twitch mints for the account carries the account's ad break.
+  private guestHeaders(): GQLHeaders {
+    return { ...this.getHeaders(), deviceId: null, authorization: null, integrity: null };
   }
 
   private recordFailure(channelName: string): void {
