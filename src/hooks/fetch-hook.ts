@@ -1,5 +1,5 @@
 import type { GQLHeaders } from '../types';
-import { TWITCH_CLIENT_ID, EMPTY_MP4_DATA_URI, GQL_URL } from '../utils/constants';
+import { TWITCH_CLIENT_ID, EMPTY_MP4_DATA_URI, GQL_URL, GQL_HEADER_FIELDS } from '../utils/constants';
 import type { M3U8Processor } from '../hls/m3u8-processor';
 import { createHlsFetch } from './hls-fetch';
 import { normalizeUrl, classifyHlsUrl, urlShape } from '../utils/url';
@@ -46,19 +46,11 @@ export function installFetchHook(processor: M3U8Processor): void {
   } as typeof fetch;
 }
 
-const HEADER_MAPPINGS: Record<string, keyof GQLHeaders> = {
-  'X-Device-Id': 'deviceId',
-  'Device-ID': 'deviceId',
-  'Client-Version': 'version',
-  'Client-Session-Id': 'session',
-  'Client-Integrity': 'integrity',
-  Authorization: 'authorization',
-  'Client-ID': 'clientId',
-};
+const CAPTURE_HEADERS = [...GQL_HEADER_FIELDS, ['Device-ID', 'deviceId'] as const] as const;
 
 function captureHeaders(raw: HeadersInit): void {
   const headers = new Headers(raw);
-  for (const [headerName, field] of Object.entries(HEADER_MAPPINGS)) {
+  for (const [headerName, field] of CAPTURE_HEADERS) {
     const value = headers.get(headerName);
     if (typeof value === 'string') {
       if (gqlHeaders[field] == null) trace('gql', 'header-captured', { field });

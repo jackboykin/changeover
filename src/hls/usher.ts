@@ -1,5 +1,5 @@
 import type { ChannelStreamInfo, GQLHeaders } from '../types';
-import { PLAYBACK_ACCESS_TOKEN_HASH, GQL_URL, USHER_BASE_URL } from '../utils/constants';
+import { PLAYBACK_ACCESS_TOKEN_HASH, GQL_URL, USHER_BASE_URL, GQL_HEADER_FIELDS } from '../utils/constants';
 
 export interface TokenFlavor {
   playerType: string;
@@ -33,15 +33,10 @@ async function fetchAccessToken(
   realFetch: typeof fetch,
   flavor: TokenFlavor,
 ): Promise<{ sig: string; token: string } | null> {
-  const headers: Record<string, string> = {
-    'Client-ID': h.clientId,
-    'Content-Type': 'application/json',
-  };
-  if (h.deviceId) headers['X-Device-Id'] = h.deviceId;
-  if (h.authorization) headers['Authorization'] = h.authorization;
-  if (h.integrity) headers['Client-Integrity'] = h.integrity;
-  if (h.version) headers['Client-Version'] = h.version;
-  if (h.session) headers['Client-Session-Id'] = h.session;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  for (const [name, field] of GQL_HEADER_FIELDS) {
+    if (h[field]) headers[name] = h[field];
+  }
 
   const resp = await realFetch(GQL_URL, {
     method: 'POST',
