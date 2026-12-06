@@ -117,6 +117,7 @@ describe('stall recovery integration', () => {
       observe() {}
       disconnect() {}
     };
+    setBreakActive(true);
   }
 
   beforeEach(() => {
@@ -226,28 +227,25 @@ describe('stall recovery integration', () => {
     });
   }
 
-  it('leaves a mid-viewing gap alone outside the seam window', () => {
-    // Close any break an earlier test opened, then step past its trailing window.
-    setBreakActive(false);
-    setSystemTime(new Date(Date.now() + 60_000));
-    video = parkedVideo();
+  it('leaves a stall outside the seam window to twitch', () => {
+    video = makeVideo();
     installFakeDom(video);
     installObserver();
+    setBreakActive(false);
+    setSystemTime(new Date(Date.now() + 60_000));
 
     video.dispatch('waiting');
 
-    expect(video.currentTime).toBe(1218.2);
     expect(recoverActions()).toEqual([]);
+    expect(video.play).not.toHaveBeenCalled();
   });
 
   it('gap-jumps a playhead parked before a hole during a seam window', () => {
     video = parkedVideo();
     installFakeDom(video);
     installObserver();
-    setBreakActive(true);
 
     video.dispatch('waiting');
-    setBreakActive(false);
 
     expect(video.currentTime).toBeCloseTo(1228.1);
     expect(recoverActions()).toEqual(['gap-jump', 'settled']);
@@ -311,7 +309,6 @@ describe('stall recovery integration', () => {
     video = parkedVideo();
     installFakeDom(video);
     installObserver();
-    setBreakActive(true);
     Object.defineProperty(video, 'currentTime', {
       get: () => 1218.2,
       set: () => {
@@ -321,7 +318,6 @@ describe('stall recovery integration', () => {
 
     video.dispatch('waiting');
     video.dispatch('waiting');
-    setBreakActive(false);
 
     expect(traceEntries().find((e) => e.ev === 'threw')).toBeDefined();
     const armed = traceEntries().filter((e) => e.cat === 'stall' && e.data?.['armed'] === true);
@@ -336,7 +332,6 @@ describe('stall recovery integration', () => {
     video = makeVideo();
     installFakeDom(video);
     installObserver();
-    setBreakActive(true);
 
     sample(video as unknown as HTMLVideoElement);
     sample(video as unknown as HTMLVideoElement);
@@ -351,7 +346,6 @@ describe('stall recovery integration', () => {
     video = pausedOnPurpose();
     installFakeDom(video);
     installObserver();
-    setBreakActive(true);
 
     for (let i = 0; i < 5; i++) sample(video as unknown as HTMLVideoElement);
 
