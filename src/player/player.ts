@@ -37,17 +37,16 @@ function pathOf(ivs: IVSPlayer): string {
   }
 }
 
-export function videoOf(channel: string): HTMLVideoElement | null {
+function targetOf(channel: string): { video: HTMLVideoElement; ivs: IVSPlayer } | null {
   for (const video of document.querySelectorAll('video')) {
     const ivs = playerOf(video);
-    if (ivs && channelFromUsherUrl(pathOf(ivs)) === channel) return video;
+    if (ivs && channelFromUsherUrl(pathOf(ivs)) === channel) return { video, ivs };
   }
   return null;
 }
 
-function playerFor(channel: string): IVSPlayer | null {
-  const video = videoOf(channel);
-  return video && playerOf(video);
+export function videoOf(channel: string): HTMLVideoElement | null {
+  return targetOf(channel)?.video ?? null;
 }
 
 // Moves the player onto its own rendition in a backup's format, so the seam becomes a rendition
@@ -56,7 +55,7 @@ export function switchRendition(
   channel: string,
   target: { codecs: string; width: number; height: number },
 ): QualitySnapshot | null {
-  const ivs = playerFor(channel);
+  const ivs = targetOf(channel)?.ivs;
   try {
     const codec = videoCodec(target.codecs);
     const to = ivs
@@ -82,7 +81,7 @@ export function switchRendition(
 }
 
 export function handBack(channel: string, snapshot: QualitySnapshot): void {
-  const ivs = playerFor(channel);
+  const ivs = targetOf(channel)?.ivs;
   if (ivs) restoreQuality(ivs, snapshot);
 }
 
@@ -171,12 +170,12 @@ async function mintFor(channel: string): Promise<string | null> {
 }
 
 export async function hardFlush(channel: string, attempt = 0, snapshot?: QualitySnapshot): Promise<boolean> {
-  const video = videoOf(channel);
-  const ivs = video && playerOf(video);
-  if (!video || !ivs) {
+  const found = targetOf(channel);
+  if (!found) {
     trace('player', 'reload', { action: 'ivs-not-found', channel });
     return false;
   }
+  const { video, ivs } = found;
   const quality = snapshot ?? snapshotQuality(ivs);
   const fresh = attempt > 0 ? await mintFor(channel) : null;
 
