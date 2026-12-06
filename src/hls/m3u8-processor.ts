@@ -1,4 +1,4 @@
-import type { GQLHeaders, ChannelStreamInfo, StreamVariant } from '../types';
+import type { AdBreak, GQLHeaders, ChannelStreamInfo, StreamVariant } from '../types';
 import { AD_SIGNIFIER } from '../utils/constants';
 import {
   parseAttributes,
@@ -13,7 +13,7 @@ import { BackupStreamManager } from './backup-stream';
 import { SITE_FLAVOR } from './usher';
 import { channelFromUsherUrl, normalizeUrl, urlShape } from '../utils/url';
 import { handBack, hardFlush, switchRendition } from '../player/player';
-import { adPolled } from '../player/observer';
+import { adPolled, inSeam } from '../player/observer';
 import { trace, digestPlaylist, captureBody, recordBreakSummary } from '../trace';
 
 const STREAM_INFO_TTL_MS = 15 * 60_000;
@@ -99,8 +99,6 @@ function renditionName(v: StreamVariant): string {
 }
 
 export class M3U8Processor {
-  // The ad segments of a break served without a backup, which the hooks answer with empty video.
-  readonly adSegments = new Set<string>();
   private streamInfos = new Map<string, ChannelStreamInfo>();
   private streamByUrl = new Map<string, ChannelStreamInfo>();
   private readonly backupManager: BackupStreamManager;
@@ -119,6 +117,25 @@ export class M3U8Processor {
     const url = await this.backupManager.mint(info, SITE_FLAVOR).catch(() => null);
     trace('player', 'mint', { flavor: url ? 'site' : 'FAILED', channel: channelName });
     return url;
+  }
+
+  private *liveBreaks(): Generator<AdBreak> {
+    for (const info of this.streamInfos.values()) {
+      const live = this.liveBreak(info);
+      if (live) yield live;
+    }
+  }
+
+  marks(url: string): boolean {
+    for (const { segments } of this.liveBreaks()) if (segments.has(url)) return true;
+    return false;
+  }
+
+  // Every player on the page shares one worker, so it is sent every live break's ad segments.
+  adSegments(): Set<string> {
+    const urls = new Set<string>();
+    for (const { segments } of this.liveBreaks()) for (const url of segments) urls.add(url);
+    return urls;
   }
 
   async serve(url: string, text: string, isMaster: boolean): Promise<string> {
@@ -188,10 +205,11 @@ export class M3U8Processor {
     const rawDigest = digestPlaylist(text);
     const inAd = text.includes(AD_SIGNIFIER);
 
-    const opened = inAd && !info.break;
+    const ongoing = this.liveBreak(info);
+    const opened = inAd && !ongoing;
     if (opened) this.openBreak(info, variant, text);
 
-    if (!inAd && info.break) this.closeBreak(info, variant, text);
+    if (!inAd && ongoing) this.closeBreak(info, variant, text);
 
     if (inAd) adPolled(info.channelName);
     const poll = inAd ? await this.serveBreak(text, info, variant) : null;
@@ -227,7 +245,7 @@ export class M3U8Processor {
 
     if (backup === null) {
       bt.backupMisses++;
-      const result = markAdSegments(text, this.adSegments);
+      const result = markAdSegments(text, bt.segments);
       return { served: result.text, hit: false, ms, marked: result.marked };
     }
 
@@ -248,6 +266,7 @@ export class M3U8Processor {
       codec,
       seam: false,
       handBack: null,
+      segments: new Set(),
       polls: 0,
       backupHits: 0,
       backupMisses: 0,
@@ -257,10 +276,9 @@ export class M3U8Processor {
   }
 
   private closeBreak(info: ChannelStreamInfo, variant: StreamVariant, raw: string): void {
-    const { id, startedAt, handBack: rendition, ...counts } = info.break!;
+    const { id, startedAt, handBack: rendition, segments, ...counts } = info.break!;
     info.break = null;
     this.backupManager.endBreak(info.channelName);
-    this.adSegments.clear();
 
     // A seam leaves the player's audio timeline out of sync on the return. Handing back the
     // rendition the player left is a switch it handles; a reload resets it when no switch was made.
@@ -274,11 +292,23 @@ export class M3U8Processor {
       startedAt,
       endedAt: now,
       durationMs: now - startedAt,
+      marked: segments.size,
       ...counts,
     };
     trace('break', 'end', summary);
     recordBreakSummary(summary);
     captureBody('break-close', renditionName(variant), raw);
+  }
+
+  // A break lives as long as its channel's seam window, which the observer keeps. One left by a
+  // viewer who never returned to live expires there, with nothing handed back.
+  private liveBreak(info: ChannelStreamInfo): AdBreak | null {
+    if (info.break && !inSeam(info.channelName)) {
+      trace('break', 'expired', { breakId: info.break.id, channel: info.channelName });
+      info.break = null;
+      this.backupManager.endBreak(info.channelName);
+    }
+    return info.break;
   }
 
   private evictStaleStreams(): void {

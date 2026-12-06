@@ -58,13 +58,16 @@ function videoState(v: HTMLVideoElement | null): Record<string, unknown> {
   };
 }
 
-function inSeam(channel: string): boolean {
+export function inSeam(channel: string): boolean {
   return (seams.get(channel) ?? 0) > Date.now();
 }
 
+// A player paused on purpose polls nothing, so the pause holds its break open.
 function tick(): void {
   for (const channel of seams.keys()) {
-    if (inSeam(channel)) sample(channel);
+    const v = videoOf(channel);
+    if (v && held(v)) seams.set(channel, Date.now() + BREAK_TRAILING_MS);
+    if (inSeam(channel)) sample(channel, v);
     else seams.delete(channel);
   }
   if (seams.size === 0 && timer !== null) {
@@ -80,8 +83,7 @@ export function adPolled(channel: string): void {
   timer ??= setInterval(tick, SAMPLE_INTERVAL_MS);
 }
 
-export function sample(channel: string): void {
-  const v = videoOf(channel);
+export function sample(channel: string, v = videoOf(channel)): void {
   trace('sample', 'tick', { channel, ...videoState(v) });
   if (!v) return;
 
@@ -92,10 +94,13 @@ export function sample(channel: string): void {
 }
 
 // The player's pause flag is set by a pause through its API, and left clear when the player parks
-// its element on a stall, so it and not the element's tells what the viewer wants.
+// its element on a stall.
+function held(v: HTMLVideoElement): boolean {
+  return v.paused && playerOf(v)?.isPaused?.() === true;
+}
+
 function watched(v: HTMLVideoElement): boolean {
-  const held = v.paused && playerOf(v)?.isPaused?.() === true;
-  return !held && !v.ended;
+  return !held(v) && !v.ended;
 }
 
 function play(v: HTMLVideoElement): void {
@@ -104,8 +109,7 @@ function play(v: HTMLVideoElement): void {
   else v.play().catch(() => {});
 }
 
-// What a look does for an element that has not moved on; null once the viewer is not watching or it
-// plays. The player rebuffers an unpaused element itself, but never sees a freeze with buffer ahead.
+// The player rebuffers an unpaused element itself, but never sees a freeze with buffer ahead.
 function remedy(v: HTMLVideoElement, level: number): 'gap-jump' | 'play' | 'ivs-flush' | 'wait' | null {
   if (!watched(v)) return null;
   if (level >= RECOVERY_MAX_ACTIONS) return 'wait';
@@ -191,7 +195,7 @@ function step(target: HTMLVideoElement, channel: string, { taken, looks, lastT }
       if (!acted) play(v);
     });
   }
-  // A flush is the last action, as it watches over its own reload.
+  // A flush is the last action: it verifies its own reload.
   return { taken: action === 'ivs-flush' ? RECOVERY_MAX_ACTIONS : level + 1, looks: looks + 1, lastT: at };
 }
 

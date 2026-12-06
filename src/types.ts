@@ -31,12 +31,14 @@ export interface QualitySnapshot {
   wasAuto: boolean | null;
 }
 
-interface AdBreak {
+export interface AdBreak {
   id: number;
   startedAt: number;
   codec: string;
   seam: boolean;
   handBack: QualitySnapshot | null;
+  // Ad segments served without a backup, which the hooks answer with empty video.
+  segments: Set<string>;
   polls: number;
   backupHits: number;
   backupMisses: number;

@@ -109,7 +109,7 @@ describe('worker-hook integration', () => {
     installWorkerHook({
       serve: (_url: string, text: string, isMaster: boolean) =>
         Promise.resolve(`${text}\n#${isMaster ? 'master' : 'media'}-processed`),
-      adSegments: new Set(['https://ads.example.com/ad.ts']),
+      adSegments: () => new Set(['https://ads.example.com/ad.ts']),
     } as unknown as M3U8Processor);
   });
 

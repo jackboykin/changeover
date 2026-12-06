@@ -16,7 +16,8 @@ await mock.module('../../src/player/player', () => ({
   videoOf: () => channelVideo,
 }));
 
-const { installObserver, gapJumpTarget, adPolled, sample } = await import('../../src/player/observer');
+const { installObserver, gapJumpTarget, adPolled, inSeam, sample } =
+  await import('../../src/player/observer');
 const { clearTrace, traceEntries } = await import('../../src/trace');
 
 const PARK: [number, number][] = [
@@ -64,6 +65,47 @@ describe('gapJumpTarget discriminator', () => {
     );
     expect(target).not.toBeNull();
     expect(target!).toBeLessThanOrEqual(20.05);
+  });
+});
+
+describe('break lifetime', () => {
+  const realSetInterval = globalThis.setInterval;
+  let tick = (): void => {};
+
+  beforeEach(() => {
+    (globalThis as unknown as { setInterval: unknown }).setInterval = (fn: () => void) => {
+      tick = fn;
+      return 0;
+    };
+  });
+
+  afterEach(() => {
+    (globalThis as unknown as { setInterval: unknown }).setInterval = realSetInterval;
+    setSystemTime();
+    channelVideo = null;
+    ivsPaused = false;
+  });
+
+  it('outlasts a pause on purpose, then ends 30s after the resume', () => {
+    const t0 = Date.now();
+    const at = (ms: number) => setSystemTime(new Date(t0 + ms));
+    const video = makeVideo();
+    channelVideo = video;
+    ivsPaused = true;
+
+    at(0);
+    adPolled('p');
+    for (let s = 1; s <= 120; s++) {
+      at(s * 1000);
+      tick();
+    }
+    video.paused = false;
+    ivsPaused = false;
+    expect(inSeam('p')).toBe(true);
+
+    at(151_000);
+    tick();
+    expect(inSeam('p')).toBe(false);
   });
 });
 

@@ -6,6 +6,7 @@ const switches: string[] = [];
 let switchable = false;
 let handBacks = 0;
 const adPolls: string[] = [];
+const expired = new Set<string>();
 
 await mock.module('../../src/player/player', () => ({
   hardFlush: () => {
@@ -21,6 +22,7 @@ await mock.module('../../src/player/player', () => ({
 
 await mock.module('../../src/player/observer', () => ({
   adPolled: (channel: string) => adPolls.push(channel),
+  inSeam: (channel: string) => !expired.has(channel),
 }));
 
 const { M3U8Processor, markAdSegments, liveNumbered } = await import('../../src/hls/m3u8-processor');
@@ -94,6 +96,7 @@ beforeEach(() => {
   switchable = false;
   handBacks = 0;
   adPolls.length = 0;
+  expired.clear();
 });
 
 describe('clean playback', () => {
@@ -239,8 +242,8 @@ describe('ad break with no backup available', () => {
     await proc.handleMediaPlaylist(AVC_URL, CLEAN);
 
     const out = await proc.handleMediaPlaylist(AVC_URL, AD);
-    expect(proc.adSegments.has('ad1.ts')).toBe(true);
-    expect(proc.adSegments.has('live1.ts')).toBe(false);
+    expect(proc.adSegments().has('ad1.ts')).toBe(true);
+    expect(proc.adSegments().has('live1.ts')).toBe(false);
     expect(out).toContain('live1.ts');
     expect(out).not.toContain(DISCONTINUITY);
     expect(out).toContain('https://twitch.tv');
@@ -257,7 +260,26 @@ describe('ad break with no backup available', () => {
     proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
     await proc.handleMediaPlaylist(AVC_URL, AD);
     await proc.handleMediaPlaylist(AVC_URL, CLEAN);
-    expect([...proc.adSegments]).toEqual([]);
+    expect([...proc.adSegments()]).toEqual([]);
+  });
+
+  it("keeps each channel's marked segments to its own break", async () => {
+    const OTHER_URL = 'https://video-edge.example.com/other/1080p60.m3u8';
+    const proc = makeProcessor(deadFetch);
+    proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
+    proc.handleMasterPlaylist(
+      MASTER_URL.replace('testchannel', 'other'),
+      AVC_MASTER.replace(AVC_URL, OTHER_URL),
+    );
+    await proc.handleMediaPlaylist(AVC_URL, AD);
+    await proc.handleMediaPlaylist(OTHER_URL, AD.replace('ad1.ts', 'ad2.ts'));
+    expect([...proc.adSegments()].toSorted()).toEqual(['ad1.ts', 'ad2.ts']);
+
+    await proc.handleMediaPlaylist(AVC_URL, CLEAN);
+    expect([...proc.adSegments()]).toEqual(['ad2.ts']);
+
+    expired.add('other');
+    expect([...proc.adSegments()]).toEqual([]);
   });
 
   it('recovers the backup mid-break after an earlier miss (once backoff clears)', async () => {
@@ -326,6 +348,17 @@ describe('regressions', () => {
     expect(flushes).toBe(1);
   });
 
+  it('lets a break expire with its window, handing nothing back on a later return', async () => {
+    const proc = makeProcessor(backupFetch());
+    proc.handleMasterPlaylist(MASTER_URL, HEVC_MASTER);
+    await proc.handleMediaPlaylist(HEVC_URL, AD);
+
+    expired.add('testchannel');
+    proc.handleMasterPlaylist(MASTER_URL, HEVC_MASTER);
+    await proc.handleMediaPlaylist(HEVC_URL, CLEAN);
+    expect(flushes).toBe(0);
+  });
+
   it('latches the seam when ABR climbs into HEVC mid-break', async () => {
     const HEVC_MIXED = [
       '#EXTM3U',
@@ -361,7 +394,7 @@ describe('regressions', () => {
 
     expect(out).not.toContain('ad-next.ts');
     expect(out).not.toContain('ad-part.ts');
-    expect(proc.adSegments.has('https://cdn.example/adsquared/ad-next.ts')).toBe(true);
+    expect(proc.adSegments().has('https://cdn.example/adsquared/ad-next.ts')).toBe(true);
   });
 
   it('catches an ad segment tagged ,live by its ad-CDN url', async () => {
@@ -378,8 +411,8 @@ describe('regressions', () => {
     proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
     await proc.handleMediaPlaylist(AVC_URL, SNEAKY);
 
-    expect(proc.adSegments.has('https://cdn.example/adsquared/sneaky.ts')).toBe(true);
-    expect(proc.adSegments.has('https://video-edge.example/real.ts')).toBe(false);
+    expect(proc.adSegments().has('https://cdn.example/adsquared/sneaky.ts')).toBe(true);
+    expect(proc.adSegments().has('https://video-edge.example/real.ts')).toBe(false);
   });
 });
 

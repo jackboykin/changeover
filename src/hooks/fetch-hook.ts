@@ -23,7 +23,7 @@ export function installFetchHook(processor: M3U8Processor): void {
   const hlsFetch = createHlsFetch(
     window.fetch.bind(window),
     {
-      isAd: (url) => processor.adSegments.has(url),
+      isAd: (url) => processor.marks(url),
       serve: (url, text, isMaster) => processor.serve(url, text, isMaster),
       trace: (ev, data) => {
         trace('fetch', ev, data);
