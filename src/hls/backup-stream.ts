@@ -35,6 +35,10 @@ const BACKOFF_MAX_MS = 30_000;
 const REFRESH_MS = 1000;
 const STALE_MS = 2500;
 const POLL_IDLE_MS = 6000;
+// A poll's least budget: well inside the player's buffer, which drains in 2–4s once its polls
+// go unanswered.
+const POLL_BUDGET_MS = 1000;
+const FETCH_TIMEOUT_MS = 5000;
 
 const BACKUP_FLAVORS: readonly TokenFlavor[] = [
   { playerType: 'embed', platform: 'web' },
@@ -47,13 +51,17 @@ const BACKUP_FLAVORS: readonly TokenFlavor[] = [
 export class BackupStreamManager {
   private sessions = new Map<string, Session | Pending>();
   private backoffs = new Map<string, Backoff>();
+  // How long the last acquire took. The next is given that and half again before it counts as
+  // stuck.
+  private acquireMs = 0;
 
   private readonly getHeaders: () => GQLHeaders;
   private readonly realFetch: typeof fetch;
 
   constructor(getHeaders: () => GQLHeaders, realFetch: typeof fetch) {
     this.getHeaders = getHeaders;
-    this.realFetch = realFetch;
+    this.realFetch = ((input, init) =>
+      realFetch(input, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })) as typeof fetch;
   }
 
   mint(target: UsherTarget, flavor: TokenFlavor): Promise<string | null> {
@@ -78,7 +86,23 @@ export class BackupStreamManager {
     return session && !('pending' in session) ? session.served : null;
   }
 
-  async poll(target: UsherTarget, variant: StreamVariant): Promise<string | null> {
+  // A poll past its budget serves nothing, so the player gets the original with its ads marked,
+  // while the network work goes on to land for a later poll.
+  poll(target: UsherTarget, variant: StreamVariant): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      const budget = Math.min(Math.max(POLL_BUDGET_MS, this.acquireMs * 1.5), FETCH_TIMEOUT_MS);
+      timer = setTimeout(() => {
+        trace('backup', 'poll-late', { channel: target.channelName, budget });
+        resolve(null);
+      }, budget);
+    });
+    return Promise.race([this.lookup(target, variant), late]).finally(() => {
+      clearTimeout(timer);
+    });
+  }
+
+  private async lookup(target: UsherTarget, variant: StreamVariant): Promise<string | null> {
     const { channelName } = target;
     const existing = this.sessions.get(channelName);
     if (existing && 'pending' in existing) return null;
@@ -132,6 +156,7 @@ export class BackupStreamManager {
 
     this.backoffs.delete(channelName);
     const now = Date.now();
+    this.acquireMs = now - startedAt;
     const session: Session = {
       ladder: acquired.ladder,
       served: acquired.served,

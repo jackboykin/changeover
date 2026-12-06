@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach, afterEach, setSystemTime } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, afterEach, setSystemTime, jest } from 'bun:test';
 import type { GQLHeaders, StreamVariant } from '../../src/types';
 import { BackupStreamManager } from '../../src/hls/backup-stream';
 import type { UsherTarget } from '../../src/hls/usher';
@@ -386,6 +386,63 @@ describe('failure handling', () => {
     });
 
     expect(await mgr.poll(channel('streamer'), variant)).toBeNull();
+  });
+});
+
+describe('deadlines', () => {
+  const settle = async () => {
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+  };
+
+  // Tokens answer after `ms`, except the `hung` flavor's, which answers only by aborting.
+  function slowNet(ms: number, hung = '') {
+    use((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('gql')) {
+        const flavor = (JSON.parse(String(init?.body)) as { variables: { playerType: string } }).variables
+          .playerType;
+        const token = Response.json({ data: { streamPlaybackAccessToken: { signature: 's', value: 't' } } });
+        return new Promise((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal!.reason as Error);
+          });
+          if (flavor !== hung) setTimeout(resolve, ms, token);
+        });
+      }
+      if (url.includes('usher')) return Promise.resolve(new Response(BACKUP_MASTER));
+      return Promise.resolve(new Response(CLEAN_MEDIA));
+    });
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('ends a hung flavor at its fetch timeout, so the next one wins', async () => {
+    slowNet(0, 'embed');
+    const first = poll();
+    jest.advanceTimersByTime(1000);
+    expect(await first).toBeNull();
+
+    jest.advanceTimersByTime(10_000);
+    await settle();
+    expect(traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('popout');
+  });
+
+  it('answers a slow acquire with nothing, then serves its result on a later poll', async () => {
+    slowNet(1500);
+    const first = poll();
+    jest.advanceTimersByTime(1000);
+    expect(await first).toBeNull();
+    expect(await poll()).toBeNull();
+
+    jest.advanceTimersByTime(1000);
+    await settle();
+    expect(await poll()).toBe(CLEAN_MEDIA);
+    expect(acquires()).toBe(1);
   });
 });
 
