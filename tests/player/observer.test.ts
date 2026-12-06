@@ -2,12 +2,14 @@ import { describe, it, expect, mock, beforeEach, afterEach, setSystemTime } from
 
 let ivsAvailable = true;
 let ivsPaused = false;
+let channelVideo: unknown = null;
 
 const hardFlushMock = mock(() => Promise.resolve(ivsAvailable));
 
 await mock.module('../../src/player/player', () => ({
   hardFlush: hardFlushMock,
   playerOf: () => ({ isPaused: () => ivsPaused }),
+  videoOf: () => channelVideo,
 }));
 
 const { installObserver, gapJumpTarget, setBreakActive, sample } = await import('../../src/player/observer');
@@ -68,14 +70,12 @@ interface FakeVideo {
   readyState: number;
   buffered: { length: number; start: (i: number) => number; end: (i: number) => number };
   play: ReturnType<typeof mock>;
-  addEventListener: (type: string, fn: (e: Event) => void) => void;
-  removeEventListener: (type: string, fn: (e: Event) => void) => void;
-  _listeners: Record<string, ((e: Event) => void)[]>;
   dispatch: (type: string) => void;
 }
 
+const listeners: Record<string, ((e: Event) => void)[]> = {};
+
 function makeVideo(over: Partial<FakeVideo> = {}): FakeVideo {
-  const listeners: Record<string, ((e: Event) => void)[]> = {};
   const v: FakeVideo = {
     paused: true,
     ended: false,
@@ -83,11 +83,6 @@ function makeVideo(over: Partial<FakeVideo> = {}): FakeVideo {
     readyState: 2,
     buffered: { length: 1, start: () => 0, end: () => 88.72 },
     play: mock(() => Promise.resolve()),
-    addEventListener: (type, fn) => {
-      (listeners[type] ??= []).push(fn);
-    },
-    removeEventListener: () => {},
-    _listeners: listeners,
     dispatch(type) {
       for (const fn of listeners[type] ?? []) fn({ type, target: v } as unknown as Event);
     },
@@ -103,21 +98,20 @@ describe('stall recovery integration', () => {
   let video: FakeVideo;
 
   function installFakeDom(v: FakeVideo): void {
+    for (const type of Object.keys(listeners)) delete listeners[type];
+    channelVideo = v;
     (globalThis as unknown as { document: unknown }).document = {
-      querySelector: (sel: string) => (sel === 'video' ? v : {}),
       querySelectorAll: (sel: string) => (sel === 'video' ? [v] : []),
-      body: {},
+      addEventListener: (type: string, fn: (e: Event) => void) => {
+        (listeners[type] ??= []).push(fn);
+      },
     };
     (globalThis as unknown as { setTimeout: unknown }).setTimeout = (fn: () => void) => {
       fn();
       return 0;
     };
     (globalThis as unknown as { setInterval: unknown }).setInterval = () => 0;
-    (globalThis as unknown as { MutationObserver: unknown }).MutationObserver = class {
-      observe() {}
-      disconnect() {}
-    };
-    setBreakActive(true);
+    setBreakActive('c', true);
   }
 
   beforeEach(() => {
@@ -231,13 +225,25 @@ describe('stall recovery integration', () => {
     video = makeVideo();
     installFakeDom(video);
     installObserver();
-    setBreakActive(false);
+    setBreakActive('c', false);
     setSystemTime(new Date(Date.now() + 60_000));
 
     video.dispatch('waiting');
 
     expect(recoverActions()).toEqual([]);
     expect(video.play).not.toHaveBeenCalled();
+  });
+
+  it("leaves another channel's player alone during a break", () => {
+    video = makeVideo();
+    installFakeDom(video);
+    installObserver();
+    const featured = makeVideo();
+
+    featured.dispatch('waiting');
+
+    expect(recoverActions()).toEqual([]);
+    expect(featured.play).not.toHaveBeenCalled();
   });
 
   it('gap-jumps a playhead parked before a hole during a seam window', () => {
@@ -333,10 +339,10 @@ describe('stall recovery integration', () => {
     installFakeDom(video);
     installObserver();
 
-    sample(video as unknown as HTMLVideoElement);
-    sample(video as unknown as HTMLVideoElement);
+    sample('c');
+    sample('c');
     expect(freezeEvents()).toHaveLength(0);
-    sample(video as unknown as HTMLVideoElement);
+    sample('c');
 
     expect(freezeEvents()).toHaveLength(1);
     expect(recoverActions()[0]).toBe('play');
@@ -347,7 +353,7 @@ describe('stall recovery integration', () => {
     installFakeDom(video);
     installObserver();
 
-    for (let i = 0; i < 5; i++) sample(video as unknown as HTMLVideoElement);
+    for (let i = 0; i < 5; i++) sample('c');
 
     expect(freezeEvents()).toHaveLength(0);
     expect(recoverActions()).toEqual([]);

@@ -17,10 +17,5 @@ if (!g[INSTALLED]) {
   installFetchHook(processor);
   installWorkerHook(processor);
   installTraceExport();
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', installObserver, { once: true });
-  } else {
-    installObserver();
-  }
+  installObserver();
 }
