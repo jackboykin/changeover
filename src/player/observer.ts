@@ -97,7 +97,7 @@ let ladderTarget: HTMLVideoElement | null = null;
 
 // 'waiting' fires about once a second while stalled, so one ladder per element.
 function arm(video: HTMLVideoElement, type: string): void {
-  const armed = ladderTarget !== video;
+  const armed = ladderTarget !== video && inSeamWindow();
   trace('stall', 'event', {
     type,
     inBreak: breakActive,
@@ -159,7 +159,7 @@ function step(target: HTMLVideoElement, { taken, looks, lastT }: Look): Look | E
   const stuck = v.paused && !v.ended && bufferAhead(v) < STUCK_BUFFER_S && !held(v);
   if (!stuck) {
     // A park before a buffer hole looks unstuck: unpaused, with buffer counted across the hole.
-    if (!v.paused && !v.ended && level < RECOVERY_MAX_ACTIONS && inSeamWindow()) {
+    if (!v.paused && !v.ended && level < RECOVERY_MAX_ACTIONS) {
       const jump = gapJumpTarget(rangesOf(v), v.currentTime);
       if (jump !== null) {
         trace('recover', 'gap-jump', { taken: level, to: Number(jump.toFixed(2)), ...videoState(v) });
