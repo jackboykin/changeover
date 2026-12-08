@@ -45,8 +45,8 @@ const BACKUP_FLAVORS: readonly TokenFlavor[] = [
   { playerType: 'autoplay', platform: 'android' },
 ];
 
-// One session per channel, held across breaks. Each refreshes itself, so a poll serves a copy
-// already fetched instead of waiting on the network inside the player's reload.
+// Each session refreshes itself, so a poll serves a copy already fetched instead of waiting on
+// the network inside the player's reload.
 export class BackupStreamManager {
   private sessions = new Map<string, Session | Pending>();
   private backoffs = new Map<string, Backoff>();
@@ -67,11 +67,10 @@ export class BackupStreamManager {
     return mintUsherUrl(target, this.getHeaders(), this.realFetch, flavor);
   }
 
-  // An installed session is kept for the next break; an in-flight one is dropped, as its token
-  // will have aged by then.
+  // A session open when a commercial starts takes it once fetched again.
   endBreak(channelName: string): void {
-    const session = this.sessions.get(channelName);
-    if (session && 'pending' in session) this.sessions.delete(channelName);
+    this.stopRefresh(this.sessions.get(channelName));
+    this.sessions.delete(channelName);
   }
 
   release(channelName: string): void {

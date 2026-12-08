@@ -148,20 +148,19 @@ describe('sticky session', () => {
     expect(acquires()).toBe(2);
   });
 
-  it('keeps the session across a break so the next one starts warm', async () => {
+  it('mints a new session for each break', async () => {
     fakeNet();
     await poll();
     mgr.endBreak('streamer');
     passBreak();
 
     expect(await poll()).toBe(CLEAN_MEDIA);
-    expect(acquires()).toBe(1);
+    expect(acquires()).toBe(2);
   });
 
-  it('re-acquires within the same poll when a parked session has aged out', async () => {
+  it('re-acquires within the same poll when a session has aged out over a polling gap', async () => {
     const net = fakeNet();
     await poll();
-    mgr.endBreak('streamer');
     passBreak();
 
     net.mediaOnce('', 404);
