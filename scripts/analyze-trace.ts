@@ -185,22 +185,25 @@ if (recoverEvents.length > 0) {
   }
 }
 
-console.log(`\nbackup lines:`);
-const lineCount = (ev: string, extra = (_e: Entry) => true): string => {
-  const counts = new Map<string, number>();
-  for (const e of events) {
-    if (e.cat !== 'backup' || e.ev !== ev || !extra(e)) continue;
-    const f = String(e.data?.['flavor'] ?? '?');
-    counts.set(f, (counts.get(f) ?? 0) + 1);
+console.log(`\nbackup sessions:`);
+console.log(`  acquired          ${count('backup', 'acquired')}`);
+console.log(`  acquire failed    ${count('backup', 'acquire-failed')}`);
+console.log(`  dropped mid-break ${count('backup', 'session-dropped')}`);
+console.log(`  backoff-skipped   ${count('backup', 'backoff-skip')}`);
+console.log(`  rendition changed ${count('backup', 'variant-changed')}`);
+
+const acquires = events.filter((e) => e.cat === 'backup' && e.ev === 'acquired');
+if (acquires.length > 0) {
+  const byFlavor = new Map<string, number>();
+  for (const a of acquires) {
+    const f = String(a.data?.['flavor'] ?? '?');
+    byFlavor.set(f, (byFlavor.get(f) ?? 0) + 1);
   }
-  return [...counts].map(([f, n]) => `${f}×${n}`).join('  ') || '0';
-};
-console.log(`  acquired          ${lineCount('acquired')}`);
-console.log(`  dropped           ${lineCount('line-dropped')}`);
-console.log(`  went mid-ad       ${lineCount('line-state', (e) => e.data?.['stitched'] === true)}`);
-console.log(`  came clean        ${lineCount('line-state', (e) => e.data?.['stitched'] === false)}`);
-console.log(`  served from       ${lineCount('serving')}`);
-console.log(`  polls late        ${count('backup', 'poll-late')}`);
+  console.log(`  won by flavor     ${[...byFlavor].map(([f, n]) => `${f}×${n}`).join('  ')}`);
+}
+const stitched = count('backup', 'flavor-stitched');
+if (stitched > 0)
+  console.log(`  flavor stitched   ${stitched} (a higher-quality flavor was mid-ad, fell through)`);
 const matches = events.filter((e) => e.cat === 'backup' && e.ev === 'variant-match');
 const downgrades = matches.filter((e) => e.data?.['exact'] !== true);
 if (matches.length > 0) {
