@@ -31,12 +31,10 @@ watched and your browser version.
 
 ## How it works
 
-Twitch marks an ad break inside the stream's playlist. When the script sees the marker, it requests
-the same channel as a pop-out player and as the Android app, and serves the player
-the first ad-free playlist. It makes these requests signed out, because Twitch gives a signed-in
-viewer's ad break to every player type on the account. The pop-out player carries source quality, and the
-Android app is the fallback at lower quality. If both are mid-ad, the script serves the
-original playlist and answers each ad segment with empty video.
+Twitch marks an ad break inside the stream's playlist. During a break the script serves an ad-free
+playlist of the same channel from a signed-out backup it opened when the channel loaded, at source
+quality when it can and lower quality when it can't. If none is ad-free, it serves the original and
+answers each ad segment with empty video.
 
 A backup can arrive in another format than the stream: Twitch serves HEVC as fMP4 and AVC as
 MPEG-TS. The player can't follow that change inside one rendition, so the script switches the player
