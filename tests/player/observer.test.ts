@@ -417,6 +417,30 @@ describe('stall recovery integration', () => {
     expect(ivsPlay).not.toHaveBeenCalled();
   });
 
+  it('flushes a freeze once, then leaves the reloaded stream to play', () => {
+    video = makeVideo({ paused: false, buffered: ahead(96.7) });
+    installFakeDom(video);
+    installObserver();
+    let t = video.currentTime;
+    let playing = false;
+    Object.defineProperty(video, 'currentTime', {
+      get: () => (playing ? (t += 1) : t),
+      set: (x: number) => {
+        t = x;
+      },
+    });
+    hardFlushMock.mockImplementationOnce(() => {
+      playing = true;
+      t = 0;
+      return Promise.resolve(true);
+    });
+
+    for (let i = 0; i < 3; i++) sample('c');
+
+    expect(hardFlushMock).toHaveBeenCalledTimes(1);
+    expect(recoverActions().at(-1)).toBe('settled');
+  });
+
   it('leaves an unpaused freeze with nothing buffered to the player', () => {
     video = makeVideo({ paused: false });
     installFakeDom(video);

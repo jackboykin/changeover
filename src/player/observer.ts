@@ -177,6 +177,7 @@ function step(target: HTMLVideoElement, channel: string, { taken, looks, lastT }
   if (level > 0 && v.currentTime > lastT + PROGRESS_MIN_S) {
     trace('recover', 'progress', { from: level, ...videoState(v) });
     level = 0;
+    stills.delete(v);
   }
 
   const action = remedy(v, level);
