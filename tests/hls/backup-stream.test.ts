@@ -151,11 +151,46 @@ describe('sticky session', () => {
   it('mints a new session for each break', async () => {
     fakeNet();
     await poll();
-    mgr.endBreak('streamer');
+    mgr.endBreak(channel('streamer'));
     passBreak();
 
     expect(await poll()).toBe(CLEAN_MEDIA);
     expect(acquires()).toBe(2);
+  });
+
+  it('backs a stitched fresh popout with the stash before dropping to android', async () => {
+    let minted = 0;
+    const stitched = new Set<string>();
+    use((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('gql')) {
+        minted++;
+        return Promise.resolve(
+          Response.json({ data: { streamPlaybackAccessToken: { signature: 's', value: `t${minted}` } } }),
+        );
+      }
+      const token = new URL(url).searchParams.get('token');
+      if (url.includes('usher')) {
+        return Promise.resolve(
+          new Response(BACKUP_MASTER.replace('1080p60.m3u8', `1080p60.m3u8?t=${token}`)),
+        );
+      }
+      const t = new URL(url).searchParams.get('t') ?? '';
+      return Promise.resolve(new Response(stitched.has(t) ? STITCHED_MEDIA : CLEAN_MEDIA));
+    });
+    const flavors = () =>
+      traceEntries()
+        .filter((e) => e.ev === 'acquired')
+        .map((e) => (e.data as { flavor: string }).flavor);
+
+    mgr.stash(channel('streamer'));
+    await poll();
+    expect(flavors()).toEqual(['popout']);
+
+    mgr.endBreak(channel('streamer'));
+    stitched.add(`t${minted + 1}`);
+    await poll();
+    expect(flavors()).toEqual(['popout', 'stash']);
   });
 
   it('re-acquires within the same poll when a session has aged out over a polling gap', async () => {
@@ -350,7 +385,7 @@ describe('release during acquire', () => {
 
     clearTrace();
     const atBreakEnd = mgr.poll(channel('streamer'), variant);
-    mgr.endBreak('streamer');
+    mgr.endBreak(channel('streamer'));
     expect(await atBreakEnd).toBeNull();
     expect(traceEntries().find((e) => e.ev === 'acquire-discarded')).toBeDefined();
 
