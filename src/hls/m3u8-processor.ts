@@ -184,7 +184,7 @@ export class M3U8Processor {
     const mediaUrl = normalizeUrl(url);
     const info = this.streamByUrl.get(mediaUrl);
     if (!info) {
-      trace('poll', 'passthrough', { url: urlShape(mediaUrl) });
+      trace('poll', 'passthrough', { url: urlShape(mediaUrl), digest: digestPlaylist(text) });
       return text;
     }
     info.lastSeenAt = Date.now();
