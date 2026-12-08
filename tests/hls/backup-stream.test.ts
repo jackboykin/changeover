@@ -204,6 +204,26 @@ describe('sticky session', () => {
     expect(flavors()).toEqual(['popout', 'stash']);
   });
 
+  it("falls back to twitch's side player when every minted backup carries the ad", async () => {
+    use((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('gql')) {
+        return Promise.resolve(
+          Response.json({ data: { streamPlaybackAccessToken: { signature: 's', value: 't' } } }),
+        );
+      }
+      if (url.includes('usher')) return Promise.resolve(new Response(BACKUP_MASTER));
+      return Promise.resolve(new Response(url.includes('side-edge') ? CLEAN_MEDIA : STITCHED_MEDIA));
+    });
+    mgr.side(
+      'https://usher.ttvnw.net/api/channel/hls/streamer.m3u8?player_type=picture-by-picture',
+      BACKUP_MASTER.replaceAll('backup-edge', 'side-edge'),
+    );
+
+    expect(await poll()).toBe(CLEAN_MEDIA);
+    expect(traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('side');
+  });
+
   it('re-acquires within the same poll when a session has aged out over a polling gap', async () => {
     const net = fakeNet();
     await poll();

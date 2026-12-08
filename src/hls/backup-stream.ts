@@ -3,6 +3,7 @@ import { AD_SIGNIFIER } from '../utils/constants';
 import { parseMasterPlaylist, videoCodec } from './m3u8-parser';
 import { mintGuestUrl, mintUsherUrl, type TokenFlavor, type UsherTarget } from './usher';
 import { trace } from '../trace';
+import { channelFromUsherUrl } from '../utils/url';
 
 interface Acquired {
   ladder: StreamVariant[];
@@ -49,6 +50,7 @@ export class BackupStreamManager {
   private sessions = new Map<string, Session | Pending>();
   private backoffs = new Map<string, Backoff>();
   private stashes = new Map<string, { url: Promise<string | null>; at: number }>();
+  private sides = new Map<string, StreamVariant[]>();
   // How long the last acquire took. The next is given that and half again before it counts as
   // stuck.
   private acquireMs = 0;
@@ -79,8 +81,18 @@ export class BackupStreamManager {
     this.stashes.set(target.channelName, { url, at: Date.now() });
   }
 
+  // Twitch's picture-by-picture player, which opens beside the stream before a break.
+  side(masterUrl: string, text: string): void {
+    const channel = channelFromUsherUrl(masterUrl);
+    if (!channel) return;
+    const ladder = parseMasterPlaylist(text, masterUrl);
+    this.sides.set(channel, ladder);
+    trace('backup', 'side-ladder', { channel, offered: ladder.map((v) => v.resolution).join(',') });
+  }
+
   release(channelName: string): void {
     this.stashes.delete(channelName);
+    this.sides.delete(channelName);
     this.stopRefresh(this.sessions.get(channelName));
     this.sessions.delete(channelName);
     this.backoffs.delete(channelName);
@@ -172,11 +184,7 @@ export class BackupStreamManager {
     };
     this.sessions.set(channelName, session);
     this.startRefresh(channelName, session);
-    trace('backup', 'acquired', {
-      channel: channelName,
-      ms: Date.now() - startedAt,
-      flavor: acquired.flavor,
-    });
+    trace('backup', 'acquired', { channel: channelName, ms: now - startedAt, flavor: acquired.flavor });
     return acquired.text;
   }
 
@@ -246,13 +254,15 @@ export class BackupStreamManager {
 
   private async raceFlavors(target: UsherTarget, variant: StreamVariant): Promise<Acquired | null> {
     // Every chain starts at once and is judged in priority order, so the wait is the slowest chain
-    // ahead of the winner rather than their sum. A losing chain is never awaited: tryFlavor must
+    // ahead of the winner rather than their sum. A losing chain is never awaited: tryLadder must
     // not reject.
-    const chains = [
-      this.tryFlavor(target, variant, POPOUT.playerType, this.mintGuest(target, POPOUT)),
-      this.tryFlavor(target, variant, 'stash', this.takeStash(target.channelName)),
-      this.tryFlavor(target, variant, ANDROID.playerType, this.mintGuest(target, ANDROID)),
+    const offers: Array<[string, Promise<StreamVariant[] | null>]> = [
+      [POPOUT.playerType, this.ladderOf(this.mintGuest(target, POPOUT))],
+      ['stash', this.ladderOf(this.takeStash(target.channelName))],
+      [ANDROID.playerType, this.ladderOf(this.mintGuest(target, ANDROID))],
+      ['side', Promise.resolve(this.sides.get(target.channelName) ?? null)],
     ];
+    const chains = offers.map(([flavor, ladder]) => this.tryLadder(target, variant, flavor, ladder));
     for (const chain of chains) {
       // oxlint-disable-next-line no-await-in-loop
       const got = await chain;
@@ -267,20 +277,22 @@ export class BackupStreamManager {
     return null;
   }
 
-  private async tryFlavor(
+  private async ladderOf(minted: Promise<string | null>): Promise<StreamVariant[] | null> {
+    const masterUrl = await minted;
+    if (!masterUrl) return null;
+    const resp = await this.realFetch(masterUrl);
+    return resp.status === 200 ? parseMasterPlaylist(await resp.text(), masterUrl) : null;
+  }
+
+  private async tryLadder(
     target: UsherTarget,
     variant: StreamVariant,
     flavor: string,
-    minted: Promise<string | null>,
+    offered: Promise<StreamVariant[] | null>,
   ): Promise<(Acquired & { stitched: boolean }) | null> {
     try {
-      const masterUrl = await minted;
-      if (!masterUrl) return null;
-
-      const masterResp = await this.realFetch(masterUrl);
-      if (masterResp.status !== 200) return null;
-
-      const ladder = parseMasterPlaylist(await masterResp.text(), masterUrl);
+      const ladder = await offered;
+      if (!ladder) return null;
       const chosen = pickVariant(ladder, variant);
       if (!chosen) return null;
 

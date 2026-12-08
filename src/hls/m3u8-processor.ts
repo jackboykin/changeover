@@ -184,6 +184,7 @@ export class M3U8Processor {
     const mediaUrl = normalizeUrl(url);
     const info = this.streamByUrl.get(mediaUrl);
     if (!info) {
+      if (text.includes('#EXT-X-STREAM-INF')) this.backupManager.side(mediaUrl, text);
       trace('poll', 'passthrough', { url: urlShape(mediaUrl), digest: digestPlaylist(text) });
       return text;
     }
