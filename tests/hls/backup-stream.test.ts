@@ -9,8 +9,8 @@ const headers: GQLHeaders = {
   deviceId: 'device',
   authorization: 'OAuth token',
   integrity: null,
-  version: null,
-  session: null,
+  version: 'twilight',
+  session: 'page-session',
   accessTokenHash: null,
 };
 
@@ -113,9 +113,9 @@ describe('sticky session', () => {
     expect(net.calls().length).toBe(fetches);
   });
 
-  it("mints backups signed out, so the account's ad break does not follow", async () => {
+  it("mints backups carrying nothing that names the viewer, so the viewer's ad does not follow", async () => {
     const net = fakeNet();
-    await poll();
+    await mgr.poll(channel('streamer', '?play_session_id=abc&supported_codecs=av1,h264'), variant);
 
     const sent = net
       .calls()
@@ -127,6 +127,17 @@ describe('sticky session', () => {
       expect(keys).not.toContain('Authorization');
       expect(keys).not.toContain('X-Device-Id');
       expect(keys).not.toContain('Client-Integrity');
+      expect(keys).not.toContain('Client-Session-Id');
+      expect(keys).not.toContain('Client-Version');
+    }
+    const usher = net
+      .calls()
+      .map(([input]) => new URL(String(input)))
+      .filter((url) => url.hostname.includes('usher'));
+    expect(usher.length).toBeGreaterThan(0);
+    for (const url of usher) {
+      expect(url.searchParams.has('play_session_id')).toBe(false);
+      expect(url.searchParams.get('supported_codecs')).toBe('av1,h264');
     }
   });
 

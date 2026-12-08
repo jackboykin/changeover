@@ -1,7 +1,7 @@
 import type { GQLHeaders, StreamVariant } from '../types';
 import { AD_SIGNIFIER } from '../utils/constants';
 import { parseMasterPlaylist, videoCodec } from './m3u8-parser';
-import { mintUsherUrl, type TokenFlavor, type UsherTarget } from './usher';
+import { mintGuestUrl, mintUsherUrl, type TokenFlavor, type UsherTarget } from './usher';
 import { trace } from '../trace';
 
 interface Acquired {
@@ -296,7 +296,7 @@ export class BackupStreamManager {
   }
 
   private mintGuest(target: UsherTarget, flavor: TokenFlavor): Promise<string | null> {
-    return mintUsherUrl(target, this.guestHeaders(), this.realFetch, flavor);
+    return mintGuestUrl(target, this.getHeaders(), this.realFetch, flavor);
   }
 
   private async takeStash(channelName: string): Promise<string | null> {
@@ -305,11 +305,6 @@ export class BackupStreamManager {
     this.stashes.delete(channelName);
     trace('backup', 'stash-taken', { channel: channelName, ageMs: Date.now() - stash.at });
     return stash.url;
-  }
-
-  // Signed in, every token Twitch mints for the account carries the account's ad break.
-  private guestHeaders(): GQLHeaders {
-    return { ...this.getHeaders(), deviceId: null, authorization: null, integrity: null };
   }
 
   private recordFailure(channelName: string): void {
