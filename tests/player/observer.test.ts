@@ -306,6 +306,21 @@ describe('stall recovery integration', () => {
     expect(hardFlushMock).not.toHaveBeenCalled();
   });
 
+  it('waits out a break that serves nothing live, then recovers once it does', () => {
+    video = makeVideo();
+    installFakeDom(video);
+    installObserver();
+
+    adPolled('c', false);
+    video.dispatch('waiting');
+    expect(ivsPlay).not.toHaveBeenCalled();
+    expect(hardFlushMock).not.toHaveBeenCalled();
+
+    adPolled('c', true);
+    video.dispatch('waiting');
+    expect(ivsPlay).toHaveBeenCalled();
+  });
+
   it('arms one ladder no matter how many stall signals arrive during it', () => {
     video = makeVideo();
     installFakeDom(video);

@@ -16,6 +16,7 @@ const PROGRESS_MIN_S = (RECOVERY_RETRY_MS / 1000) * 0.25;
 const FREEZE_TICKS = 2;
 
 const seams = new Map<string, number>();
+const starved = new Set<string>();
 let timer: ReturnType<typeof setInterval> | null = null;
 const stills = new WeakMap<HTMLVideoElement, { t: number; still: number }>();
 const laddered = new WeakSet<HTMLVideoElement>();
@@ -68,7 +69,10 @@ function tick(): void {
     const v = videoOf(channel);
     if (v && held(v)) seams.set(channel, Date.now() + BREAK_TRAILING_MS);
     if (inSeam(channel)) sample(channel, v);
-    else seams.delete(channel);
+    else {
+      seams.delete(channel);
+      starved.delete(channel);
+    }
   }
   if (seams.size === 0 && timer !== null) {
     clearInterval(timer);
@@ -78,8 +82,10 @@ function tick(): void {
 
 // A channel's seam window closes a while after its last ad poll, so it also closes when the
 // viewer leaves mid-break and the polls stop.
-export function adPolled(channel: string): void {
+export function adPolled(channel: string, live = true): void {
   seams.set(channel, Date.now() + BREAK_TRAILING_MS);
+  if (live) starved.delete(channel);
+  else starved.add(channel);
   timer ??= setInterval(tick, SAMPLE_INTERVAL_MS);
 }
 
@@ -180,7 +186,8 @@ function step(target: HTMLVideoElement, channel: string, { taken, looks, lastT }
     stills.delete(v);
   }
 
-  const action = remedy(v, level);
+  const remedied = remedy(v, level);
+  const action = remedied !== null && starved.has(channel) ? 'wait' : remedied;
   if (action === null) return taken > 0 ? end('settled') : { ev: null };
   let at = v.currentTime;
   if (action === 'wait') return { taken: level, looks: looks + 1, lastT: at };

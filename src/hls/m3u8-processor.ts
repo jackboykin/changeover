@@ -229,8 +229,8 @@ export class M3U8Processor {
 
     if (!inAd && ongoing) this.closeBreak(info, variant, text);
 
-    if (inAd) adPolled(info.channelName);
     const poll = inAd ? await this.serveBreak(text, info, variant) : null;
+    if (inAd || ongoing) adPolled(info.channelName, !(info.break?.starved ?? false));
     const served = liveNumbered(withoutMafCue(poll?.served ?? text));
     if (opened && poll?.hit === true) captureBody('break-served', renditionName(variant), served);
 
@@ -293,6 +293,7 @@ export class M3U8Processor {
       backupHits: 0,
       backupMisses: 0,
     };
+    adPolled(info.channelName);
     trace('break', 'start', { breakId: info.break.id, channel: info.channelName, codec });
     captureBody('break-open', renditionName(variant), raw);
   }

@@ -7,6 +7,7 @@ let switchable = false;
 let handBacks = 0;
 const adPolls: string[] = [];
 const expired = new Set<string>();
+const seamed = new Set<string>();
 
 await mock.module('../../src/player/player', () => ({
   hardFlush: () => {
@@ -21,8 +22,11 @@ await mock.module('../../src/player/player', () => ({
 }));
 
 await mock.module('../../src/player/observer', () => ({
-  adPolled: (channel: string) => adPolls.push(channel),
-  inSeam: (channel: string) => !expired.has(channel),
+  adPolled: (channel: string, live = true) => {
+    seamed.add(channel);
+    adPolls.push(`${channel}${live ? '' : ' starved'}`);
+  },
+  inSeam: (channel: string) => seamed.has(channel) && !expired.has(channel),
 }));
 
 const { M3U8Processor, markAdSegments, liveNumbered, fromLiveEdge } =
@@ -98,6 +102,7 @@ beforeEach(() => {
   handBacks = 0;
   adPolls.length = 0;
   expired.clear();
+  seamed.clear();
 });
 
 describe('clean playback', () => {
@@ -249,13 +254,42 @@ describe('codec seam (flush at the return)', () => {
 });
 
 describe('ad break bookkeeping', () => {
-  it('tells the observer about each ad poll, and only those', async () => {
-    const proc = makeProcessor(backupFetch());
+  it('tells the observer about each poll of a break, through the one that ends it', async () => {
+    const AD_ONLY = [
+      '#EXTM3U',
+      '#EXT-X-DATERANGE:CLASS="twitch-stitched-ad"',
+      '#EXTINF:2.000,',
+      'ad1.ts',
+    ].join('\n');
+    const proc = makeProcessor(deadFetch);
     proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
+    await proc.handleMediaPlaylist(AVC_URL, AD_ONLY);
     await proc.handleMediaPlaylist(AVC_URL, AD);
-    await proc.handleMediaPlaylist(AVC_URL, AD);
+    await proc.handleMediaPlaylist(AVC_URL, AD_ONLY);
     await proc.handleMediaPlaylist(AVC_URL, CLEAN);
-    expect(adPolls).toEqual(['testchannel', 'testchannel']);
+    await proc.handleMediaPlaylist(AVC_URL, CLEAN);
+    expect(adPolls).toEqual([
+      'testchannel',
+      'testchannel starved',
+      'testchannel',
+      'testchannel starved',
+      'testchannel',
+    ]);
+  });
+});
+
+describe('ad break while its backup is still in flight', () => {
+  it('keeps the break open for a second poll that lands first', async () => {
+    const slow = mock((input: RequestInfo | URL) =>
+      Bun.sleep(5).then(() => backupFetch()(input)),
+    ) as unknown as typeof fetch;
+    const proc = makeProcessor(slow);
+    proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
+
+    await Promise.all([proc.handleMediaPlaylist(AVC_URL, AD), proc.handleMediaPlaylist(AVC_URL, AD)]);
+
+    expect(traceEntries().filter((e) => e.ev === 'expired')).toEqual([]);
+    expect(traceEntries().filter((e) => e.cat === 'break' && e.ev === 'start')).toHaveLength(1);
   });
 });
 
