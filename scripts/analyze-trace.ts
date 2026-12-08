@@ -189,7 +189,6 @@ console.log(`\nbackup sessions:`);
 console.log(`  acquired          ${count('backup', 'acquired')}`);
 console.log(`  acquire failed    ${count('backup', 'acquire-failed')}`);
 console.log(`  dropped mid-break ${count('backup', 'session-dropped')}`);
-console.log(`  backoff-skipped   ${count('backup', 'backoff-skip')}`);
 console.log(`  rendition changed ${count('backup', 'variant-changed')}`);
 
 const acquires = events.filter((e) => e.cat === 'backup' && e.ev === 'acquired');

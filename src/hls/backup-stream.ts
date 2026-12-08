@@ -126,10 +126,7 @@ export class BackupStreamManager {
     }
 
     const backoff = this.backoffs.get(channelName);
-    if (backoff && Date.now() < backoff.until) {
-      trace('backup', 'backoff-skip', { channel: channelName });
-      return null;
-    }
+    if (backoff && Date.now() < backoff.until) return null;
     return this.acquire(target, variant);
   }
 
