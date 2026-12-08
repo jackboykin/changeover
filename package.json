@@ -1,6 +1,6 @@
 {
   "name": "changeover",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Blocks ads on Twitch.",
   "homepage": "https://github.com/jackboykin/changeover",
   "license": "MIT",
