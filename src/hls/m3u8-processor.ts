@@ -30,11 +30,15 @@ const AD_CDN_URL = /\/adsquared\/|\/_404\/|\/processing/u;
 // Live segments are tagged ,live and never come from an ad CDN; everything else is an ad.
 // A prefetch is fetched before any #EXTINF is read, so one from an ad source is blanked. It
 // follows the last declared source, which is live again in the tail of a break.
-export function markAdSegments(text: string, adSegments: Set<string>): { text: string; marked: number } {
+export function markAdSegments(
+  text: string,
+  adSegments: Set<string>,
+): { text: string; marked: number; live: number } {
   const hasTracking = text.includes('X-TV-TWITCH-AD-');
   const lines = text.split(/\r?\n/u);
   const lastIdx = lines.length - 1;
   let marked = 0;
+  let live = 0;
   let changed = hasTracking;
   let liveSource = false;
 
@@ -54,6 +58,8 @@ export function markAdSegments(text: string, adSegments: Set<string>): { text: s
       if (!line.includes(',live') || AD_CDN_URL.test(segUrl)) {
         adSegments.add(segUrl);
         marked++;
+      } else {
+        live++;
       }
     } else if (line.startsWith(PREFETCH_TAG) && !liveSource) {
       adSegments.add(line.slice(PREFETCH_TAG.length).trim());
@@ -62,7 +68,7 @@ export function markAdSegments(text: string, adSegments: Set<string>): { text: s
     }
   }
 
-  return { text: changed ? lines.join('\n') : text, marked };
+  return { text: changed ? lines.join('\n') : text, marked, live };
 }
 
 // The player keys on MEDIA-SEQUENCE, which runs ahead of LIVE-SEQUENCE by every ad a session
@@ -73,6 +79,26 @@ export function liveNumbered(text: string): string {
   const live = headerInt(text, LIVE_SEQUENCE_TAG);
   if (media === null || live === null || media === live) return text;
   return text.replace(MEDIA_SEQUENCE_TAG + media, MEDIA_SEQUENCE_TAG + live);
+}
+
+const LIVE_EDGE_SEGMENTS = 3;
+
+export function fromLiveEdge(text: string, keep = LIVE_EDGE_SEGMENTS): string {
+  const lines = text.split('\n');
+  const segments = lines.flatMap((line, i) => (line.startsWith('#EXTINF') ? [i] : []));
+  const drop = segments.length - keep;
+  if (drop <= 0) return text;
+  const gone = new Set<number>();
+  for (const i of segments.slice(0, drop)) {
+    gone.add(i).add(i + 1);
+    if (lines[i - 1]?.startsWith('#EXT-X-PROGRAM-DATE-TIME') === true) gone.add(i - 1);
+  }
+  let out = lines.filter((_, i) => !gone.has(i)).join('\n');
+  for (const tag of [MEDIA_SEQUENCE_TAG, LIVE_SEQUENCE_TAG]) {
+    const n = headerInt(out, tag);
+    if (n !== null) out = out.replace(tag + n, tag + (n + drop));
+  }
+  return out;
 }
 
 // This cue makes the page open a picture-by-picture ad beside the stream.
@@ -238,16 +264,19 @@ export class M3U8Processor {
     if (backup === null) {
       bt.backupMisses++;
       const result = markAdSegments(text, bt.segments);
+      bt.starved = result.live === 0;
       return { served: result.text, hit: false, ms, marked: result.marked };
     }
 
     bt.backupHits++;
+    const joined = bt.starved ? fromLiveEdge(backup) : backup;
+    bt.starved = false;
     const from = this.backupManager.served(info.channelName);
     if (from && !bt.seam && mediaFormat(backup, from.codecs) !== mediaFormat(text, variant.codecs)) {
       bt.seam = true;
       bt.handBack = switchRendition(info.channelName, from);
     }
-    return { served: backup, hit: true, ms, marked: 0 };
+    return { served: joined, hit: true, ms, marked: 0 };
   }
 
   private openBreak(info: ChannelStreamInfo, variant: StreamVariant, raw: string): void {
@@ -259,6 +288,7 @@ export class M3U8Processor {
       seam: false,
       handBack: null,
       segments: new Set(),
+      starved: false,
       polls: 0,
       backupHits: 0,
       backupMisses: 0,
@@ -268,7 +298,7 @@ export class M3U8Processor {
   }
 
   private closeBreak(info: ChannelStreamInfo, variant: StreamVariant, raw: string): void {
-    const { id, startedAt, handBack: rendition, segments, ...counts } = info.break!;
+    const { id, startedAt, handBack: rendition, segments, starved: _, ...counts } = info.break!;
     info.break = null;
     this.backupManager.endBreak(info);
 

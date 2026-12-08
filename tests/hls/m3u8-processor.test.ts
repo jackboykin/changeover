@@ -25,7 +25,8 @@ await mock.module('../../src/player/observer', () => ({
   inSeam: (channel: string) => !expired.has(channel),
 }));
 
-const { M3U8Processor, markAdSegments, liveNumbered } = await import('../../src/hls/m3u8-processor');
+const { M3U8Processor, markAdSegments, liveNumbered, fromLiveEdge } =
+  await import('../../src/hls/m3u8-processor');
 const { traceEntries, clearTrace } = await import('../../src/trace');
 
 const headers: GQLHeaders = {
@@ -179,6 +180,29 @@ describe('live numbering', () => {
   });
 });
 
+describe('fromLiveEdge', () => {
+  const window = (first: number, count: number) => [
+    '#EXTM3U',
+    `#EXT-X-MEDIA-SEQUENCE:${first}`,
+    `#EXT-X-TWITCH-LIVE-SEQUENCE:${first}`,
+    ...Array.from({ length: count }, (_, i) => [
+      `#EXT-X-PROGRAM-DATE-TIME:2026-12-08T13:00:${String(10 + 2 * (first + i - 100)).padStart(2, '0')}.000Z`,
+      '#EXTINF:2.000,live',
+      `s${first + i}.ts`,
+    ]).flat(),
+    '#EXT-X-TWITCH-PREFETCH:next.ts',
+  ];
+
+  it('hands a starved player only the newest segments, numbered where they sit', () => {
+    expect(fromLiveEdge(window(100, 6).join('\n'))).toBe([...window(103, 3)].join('\n'));
+  });
+
+  it('leaves a short playlist whole', () => {
+    const text = window(100, 3).join('\n');
+    expect(fromLiveEdge(text)).toBe(text);
+  });
+});
+
 describe('codec seam (flush at the return)', () => {
   it('flushes after an HEVC break served from an AVC backup', async () => {
     const proc = makeProcessor(backupFetch());
@@ -315,6 +339,53 @@ describe('ad break with no backup available', () => {
     } finally {
       Date.now = realNow;
     }
+  });
+});
+
+describe('a backup landing after misses', () => {
+  const WINDOW = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA-SEQUENCE:500',
+    ...[0, 1, 2, 3, 4, 5].flatMap((i) => ['#EXTINF:2.000,live', `b${500 + i}.ts`]),
+  ].join('\n');
+  const AD_ONLY = ['#EXTM3U', '#EXT-X-DATERANGE:CLASS="twitch-stitched-ad"', '#EXTINF:2.000,', 'ad1.ts'].join(
+    '\n',
+  );
+
+  async function missThenHit(missed: string): Promise<string> {
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    let up = false;
+    const flaky = mock((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (!up) return Promise.resolve(new Response('', { status: 500 }));
+      if (url.includes('gql')) {
+        return Promise.resolve(
+          Response.json({ data: { streamPlaybackAccessToken: { signature: 's', value: 't' } } }),
+        );
+      }
+      if (url.includes('usher')) return Promise.resolve(new Response(AVC_MASTER));
+      return Promise.resolve(new Response(WINDOW));
+    }) as unknown as typeof fetch;
+    try {
+      const proc = makeProcessor(flaky);
+      proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
+      await proc.handleMediaPlaylist(AVC_URL, missed);
+      now += 60_000;
+      up = true;
+      return await proc.handleMediaPlaylist(AVC_URL, missed);
+    } finally {
+      Date.now = realNow;
+    }
+  }
+
+  it('joins at the live edge when the misses left the player nothing live', async () => {
+    expect(await missThenHit(AD_ONLY)).toBe(fromLiveEdge(WINDOW));
+  });
+
+  it('serves the whole window when the misses still carried live segments', async () => {
+    expect(await missThenHit(AD)).toBe(WINDOW);
   });
 });
 
