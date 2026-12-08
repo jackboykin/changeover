@@ -282,7 +282,7 @@ describe('flavor tiering (source quality first, android floor)', () => {
         return Bun.sleep(slowMs[flavor] ?? 0).then(() => token);
       }
       if (url.includes('usher')) {
-        const isWeb = url.includes('token=embed') || url.includes('token=popout');
+        const isWeb = url.includes('token=popout');
         return Promise.resolve(new Response(isWeb ? WEB_MASTER : ANDROID_MASTER));
       }
       const isWeb = url.includes('web-edge');
@@ -295,11 +295,11 @@ describe('flavor tiering (source quality first, android floor)', () => {
   const won = () => traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor'];
   const matched = () => traceEntries().filter((e) => e.ev === 'variant-match');
 
-  it('keeps source quality: a clean embed (web) wins', async () => {
+  it('keeps source quality: a clean popout (web) wins', async () => {
     tieredNet(false);
     expect(await mgr.poll(channel('streamer'), target1440)).toBe(CLEAN_MEDIA);
 
-    expect(won()).toBe('embed');
+    expect(won()).toBe('popout');
     expect(matched().map((e) => [e.data?.['chosen'], e.data?.['exact']])).toEqual([['2560x1440', true]]);
   });
 
@@ -309,7 +309,7 @@ describe('flavor tiering (source quality first, android floor)', () => {
 
     expect(won()).toBe('autoplay');
     const stitched = traceEntries().filter((e) => e.ev === 'flavor-stitched');
-    expect(stitched.map((e) => e.data?.['flavor'])).toEqual(['embed', 'popout']);
+    expect(stitched.map((e) => e.data?.['flavor'])).toEqual(['popout']);
     expect(matched().map((e) => [e.data?.['chosen'], e.data?.['exact']])).toEqual([['1920x1080', false]]);
   });
 
@@ -319,15 +319,15 @@ describe('flavor tiering (source quality first, android floor)', () => {
     expect(
       net
         .calls()
-        .slice(0, 3)
+        .slice(0, 2)
         .every((url) => url.includes('gql')),
     ).toBe(true);
   });
 
-  it('a faster floor never beats a clean, slower embed', async () => {
-    tieredNet(false, { embed: 5 });
+  it('a faster floor never beats a clean, slower popout', async () => {
+    tieredNet(false, { popout: 5 });
     await mgr.poll(channel('streamer'), target1440);
-    expect(won()).toBe('embed');
+    expect(won()).toBe('popout');
   });
 });
 
@@ -422,14 +422,14 @@ describe('deadlines', () => {
   });
 
   it('ends a hung flavor at its fetch timeout, so the next one wins', async () => {
-    slowNet(0, 'embed');
+    slowNet(0, 'popout');
     const first = poll();
     jest.advanceTimersByTime(1000);
     expect(await first).toBeNull();
 
     jest.advanceTimersByTime(10_000);
     await settle();
-    expect(traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('popout');
+    expect(traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('autoplay');
   });
 
   it('answers a slow acquire with nothing, then serves its result on a later poll', async () => {

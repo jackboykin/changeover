@@ -41,7 +41,6 @@ const POLL_BUDGET_MS = 1000;
 const FETCH_TIMEOUT_MS = 5000;
 
 const BACKUP_FLAVORS: readonly TokenFlavor[] = [
-  { playerType: 'embed', platform: 'web' },
   { playerType: 'popout', platform: 'web' },
   { playerType: 'autoplay', platform: 'android' },
 ];
