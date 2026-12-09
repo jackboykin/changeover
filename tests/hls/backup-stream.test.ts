@@ -113,9 +113,9 @@ describe('sticky session', () => {
     expect(net.calls().length).toBe(fetches);
   });
 
-  it("mints backups carrying nothing that names the viewer, so the viewer's ad does not follow", async () => {
+  it("mints backups signed out, so the account's ad break does not follow", async () => {
     const net = fakeNet();
-    await mgr.poll(channel('streamer', '?play_session_id=abc&supported_codecs=av1,h264'), variant);
+    await poll();
 
     const sent = net
       .calls()
@@ -127,17 +127,6 @@ describe('sticky session', () => {
       expect(keys).not.toContain('Authorization');
       expect(keys).not.toContain('X-Device-Id');
       expect(keys).not.toContain('Client-Integrity');
-      expect(keys).not.toContain('Client-Session-Id');
-      expect(keys).not.toContain('Client-Version');
-    }
-    const usher = net
-      .calls()
-      .map(([input]) => new URL(String(input)))
-      .filter((url) => url.hostname.includes('usher'));
-    expect(usher.length).toBeGreaterThan(0);
-    for (const url of usher) {
-      expect(url.searchParams.has('play_session_id')).toBe(false);
-      expect(url.searchParams.get('supported_codecs')).toBe('av1,h264');
     }
   });
 
@@ -159,49 +148,14 @@ describe('sticky session', () => {
     expect(acquires()).toBe(2);
   });
 
-  it('mints a new session for each break', async () => {
+  it('keeps the session across a break so the next one starts warm', async () => {
     fakeNet();
     await poll();
-    mgr.endBreak(channel('streamer'));
+    mgr.endBreak('streamer');
     passBreak();
 
     expect(await poll()).toBe(CLEAN_MEDIA);
-    expect(acquires()).toBe(2);
-  });
-
-  it('backs a stitched fresh popout with the stash before dropping to android', async () => {
-    let minted = 0;
-    const stitched = new Set<string>();
-    use((input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes('gql')) {
-        minted++;
-        return Promise.resolve(
-          Response.json({ data: { streamPlaybackAccessToken: { signature: 's', value: `t${minted}` } } }),
-        );
-      }
-      const token = new URL(url).searchParams.get('token');
-      if (url.includes('usher')) {
-        return Promise.resolve(
-          new Response(BACKUP_MASTER.replace('1080p60.m3u8', `1080p60.m3u8?t=${token}`)),
-        );
-      }
-      const t = new URL(url).searchParams.get('t') ?? '';
-      return Promise.resolve(new Response(stitched.has(t) ? STITCHED_MEDIA : CLEAN_MEDIA));
-    });
-    const flavors = () =>
-      traceEntries()
-        .filter((e) => e.ev === 'acquired')
-        .map((e) => (e.data as { flavor: string }).flavor);
-
-    mgr.stash(channel('streamer'));
-    await poll();
-    expect(flavors()).toEqual(['popout']);
-
-    mgr.endBreak(channel('streamer'));
-    stitched.add(`t${minted + 1}`);
-    await poll();
-    expect(flavors()).toEqual(['popout', 'stash']);
+    expect(acquires()).toBe(1);
   });
 
   it("falls back to twitch's side player when every minted backup carries the ad", async () => {
@@ -224,9 +178,10 @@ describe('sticky session', () => {
     expect(traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('side');
   });
 
-  it('re-acquires within the same poll when a session has aged out over a polling gap', async () => {
+  it('re-acquires within the same poll when a parked session has aged out', async () => {
     const net = fakeNet();
     await poll();
+    mgr.endBreak('streamer');
     passBreak();
 
     net.mediaOnce('', 404);
@@ -347,7 +302,7 @@ describe('flavor tiering (source quality first, android floor)', () => {
         return Bun.sleep(slowMs[flavor] ?? 0).then(() => token);
       }
       if (url.includes('usher')) {
-        const isWeb = url.includes('token=popout');
+        const isWeb = url.includes('token=embed') || url.includes('token=popout');
         return Promise.resolve(new Response(isWeb ? WEB_MASTER : ANDROID_MASTER));
       }
       const isWeb = url.includes('web-edge');
@@ -360,11 +315,11 @@ describe('flavor tiering (source quality first, android floor)', () => {
   const won = () => traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor'];
   const matched = () => traceEntries().filter((e) => e.ev === 'variant-match');
 
-  it('keeps source quality: a clean popout (web) wins', async () => {
+  it('keeps source quality: a clean embed (web) wins', async () => {
     tieredNet(false);
     expect(await mgr.poll(channel('streamer'), target1440)).toBe(CLEAN_MEDIA);
 
-    expect(won()).toBe('popout');
+    expect(won()).toBe('embed');
     expect(matched().map((e) => [e.data?.['chosen'], e.data?.['exact']])).toEqual([['2560x1440', true]]);
   });
 
@@ -374,7 +329,7 @@ describe('flavor tiering (source quality first, android floor)', () => {
 
     expect(won()).toBe('autoplay');
     const stitched = traceEntries().filter((e) => e.ev === 'flavor-stitched');
-    expect(stitched.map((e) => e.data?.['flavor'])).toEqual(['popout']);
+    expect(stitched.map((e) => e.data?.['flavor'])).toEqual(['embed', 'popout']);
     expect(matched().map((e) => [e.data?.['chosen'], e.data?.['exact']])).toEqual([['1920x1080', false]]);
   });
 
@@ -384,15 +339,15 @@ describe('flavor tiering (source quality first, android floor)', () => {
     expect(
       net
         .calls()
-        .slice(0, 2)
+        .slice(0, 3)
         .every((url) => url.includes('gql')),
     ).toBe(true);
   });
 
-  it('a faster floor never beats a clean, slower popout', async () => {
-    tieredNet(false, { popout: 5 });
+  it('a faster floor never beats a clean, slower embed', async () => {
+    tieredNet(false, { embed: 5 });
     await mgr.poll(channel('streamer'), target1440);
-    expect(won()).toBe('popout');
+    expect(won()).toBe('embed');
   });
 });
 
@@ -416,7 +371,7 @@ describe('release during acquire', () => {
 
     clearTrace();
     const atBreakEnd = mgr.poll(channel('streamer'), variant);
-    mgr.endBreak(channel('streamer'));
+    mgr.endBreak('streamer');
     expect(await atBreakEnd).toBeNull();
     expect(traceEntries().find((e) => e.ev === 'acquire-discarded')).toBeDefined();
 
@@ -487,14 +442,14 @@ describe('deadlines', () => {
   });
 
   it('ends a hung flavor at its fetch timeout, so the next one wins', async () => {
-    slowNet(0, 'popout');
+    slowNet(0, 'embed');
     const first = poll();
     jest.advanceTimersByTime(1000);
     expect(await first).toBeNull();
 
     jest.advanceTimersByTime(10_000);
     await settle();
-    expect(traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('autoplay');
+    expect(traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('popout');
   });
 
   it('answers a slow acquire with nothing, then serves its result on a later poll', async () => {

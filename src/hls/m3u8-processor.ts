@@ -195,7 +195,6 @@ export class M3U8Processor {
       this.streamByUrl.set(variant.url, info);
     }
 
-    if (!prev) this.backupManager.stash(info);
     trace('master', 'handled', {
       channel: channelName,
       variants: Object.keys(info.variants).length,
@@ -301,7 +300,7 @@ export class M3U8Processor {
   private closeBreak(info: ChannelStreamInfo, variant: StreamVariant, raw: string): void {
     const { id, startedAt, handBack: rendition, segments, starved: _, ...counts } = info.break!;
     info.break = null;
-    this.backupManager.endBreak(info);
+    this.backupManager.endBreak(info.channelName);
 
     // A seam leaves the player's audio timeline out of sync on the return. Handing back the
     // rendition the player left is a switch it handles; a reload resets it when no switch was made.
@@ -329,7 +328,7 @@ export class M3U8Processor {
     if (info.break && !inSeam(info.channelName)) {
       trace('break', 'expired', { breakId: info.break.id, channel: info.channelName });
       info.break = null;
-      this.backupManager.endBreak(info);
+      this.backupManager.endBreak(info.channelName);
     }
     return info.break;
   }

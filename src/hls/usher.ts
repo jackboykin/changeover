@@ -12,7 +12,7 @@ export type UsherTarget = Pick<ChannelStreamInfo, 'channelName' | 'usherParams' 
 
 export async function mintUsherUrl(
   { channelName, usherParams, isUsherV2 }: UsherTarget,
-  headers: Partial<GQLHeaders>,
+  headers: GQLHeaders,
   realFetch: typeof fetch,
   flavor: TokenFlavor,
 ): Promise<string | null> {
@@ -29,7 +29,7 @@ export async function mintUsherUrl(
 
 async function fetchAccessToken(
   channelName: string,
-  h: Partial<GQLHeaders>,
+  h: GQLHeaders,
   realFetch: typeof fetch,
   flavor: TokenFlavor,
 ): Promise<{ sig: string; token: string } | null> {
@@ -63,35 +63,4 @@ async function fetchAccessToken(
   };
   const token = json.data?.streamPlaybackAccessToken;
   return token ? { sig: token.signature, token: token.value } : null;
-}
-
-const GUEST_USHER_KEYS = [
-  'allow_source',
-  'cdm',
-  'fast_bread',
-  'player_backend',
-  'playlist_include_framerate',
-  'reassignments_supported',
-  'supported_codecs',
-  'transcode_mode',
-];
-
-export function mintGuestUrl(
-  target: UsherTarget,
-  { clientId, accessTokenHash }: GQLHeaders,
-  realFetch: typeof fetch,
-  flavor: TokenFlavor,
-): Promise<string | null> {
-  const guest = { ...target, usherParams: guestParams(target.usherParams) };
-  return mintUsherUrl(guest, { clientId, accessTokenHash }, realFetch, flavor);
-}
-
-function guestParams(usherParams: string): string {
-  const page = new URLSearchParams(usherParams);
-  const guest = new URLSearchParams();
-  for (const key of GUEST_USHER_KEYS) {
-    const value = page.get(key);
-    if (value !== null) guest.set(key, value);
-  }
-  return `?${guest}`;
 }

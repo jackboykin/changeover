@@ -1,7 +1,7 @@
 import type { GQLHeaders, StreamVariant } from '../types';
 import { AD_SIGNIFIER } from '../utils/constants';
 import { parseMasterPlaylist, videoCodec } from './m3u8-parser';
-import { mintGuestUrl, mintUsherUrl, type TokenFlavor, type UsherTarget } from './usher';
+import { mintUsherUrl, type TokenFlavor, type UsherTarget } from './usher';
 import { trace } from '../trace';
 import { channelFromUsherUrl } from '../utils/url';
 
@@ -41,15 +41,17 @@ const POLL_IDLE_MS = 6000;
 const POLL_BUDGET_MS = 1000;
 const FETCH_TIMEOUT_MS = 5000;
 
-const POPOUT: TokenFlavor = { playerType: 'popout', platform: 'web' };
-const ANDROID: TokenFlavor = { playerType: 'autoplay', platform: 'android' };
+const BACKUP_FLAVORS: readonly TokenFlavor[] = [
+  { playerType: 'embed', platform: 'web' },
+  { playerType: 'popout', platform: 'web' },
+  { playerType: 'autoplay', platform: 'android' },
+];
 
-// Each session refreshes itself, so a poll serves a copy already fetched instead of waiting on
-// the network inside the player's reload.
+// One session per channel, held across breaks. Each refreshes itself, so a poll serves a copy
+// already fetched instead of waiting on the network inside the player's reload.
 export class BackupStreamManager {
   private sessions = new Map<string, Session | Pending>();
   private backoffs = new Map<string, Backoff>();
-  private stashes = new Map<string, { url: Promise<string | null>; at: number }>();
   private sides = new Map<string, StreamVariant[]>();
   // How long the last acquire took. The next is given that and half again before it counts as
   // stuck.
@@ -68,17 +70,11 @@ export class BackupStreamManager {
     return mintUsherUrl(target, this.getHeaders(), this.realFetch, flavor);
   }
 
-  // A session open when a commercial starts takes it once fetched again.
-  endBreak(target: UsherTarget): void {
-    this.stopRefresh(this.sessions.get(target.channelName));
-    this.sessions.delete(target.channelName);
-    this.stash(target);
-  }
-
-  stash(target: UsherTarget): void {
-    if (this.stashes.has(target.channelName)) return;
-    const url = this.mintGuest(target, POPOUT).catch(() => null);
-    this.stashes.set(target.channelName, { url, at: Date.now() });
+  // An installed session is kept for the next break; an in-flight one is dropped, as its token
+  // will have aged by then.
+  endBreak(channelName: string): void {
+    const session = this.sessions.get(channelName);
+    if (session && 'pending' in session) this.sessions.delete(channelName);
   }
 
   // Twitch's picture-by-picture player, which opens beside the stream before a break.
@@ -91,7 +87,6 @@ export class BackupStreamManager {
   }
 
   release(channelName: string): void {
-    this.stashes.delete(channelName);
     this.sides.delete(channelName);
     this.stopRefresh(this.sessions.get(channelName));
     this.sessions.delete(channelName);
@@ -256,10 +251,12 @@ export class BackupStreamManager {
     // Every chain starts at once and is judged in priority order, so the wait is the slowest chain
     // ahead of the winner rather than their sum. A losing chain is never awaited: tryLadder must
     // not reject.
+    const guest = this.guestHeaders();
     const offers: Array<[string, Promise<StreamVariant[] | null>]> = [
-      [POPOUT.playerType, this.ladderOf(this.mintGuest(target, POPOUT))],
-      ['stash', this.ladderOf(this.takeStash(target.channelName))],
-      [ANDROID.playerType, this.ladderOf(this.mintGuest(target, ANDROID))],
+      ...BACKUP_FLAVORS.map((flavor): [string, Promise<StreamVariant[] | null>] => [
+        flavor.playerType,
+        this.ladderOf(mintUsherUrl(target, guest, this.realFetch, flavor)),
+      ]),
       ['side', Promise.resolve(this.sides.get(target.channelName) ?? null)],
     ];
     const chains = offers.map(([flavor, ladder]) => this.tryLadder(target, variant, flavor, ladder));
@@ -307,16 +304,9 @@ export class BackupStreamManager {
     }
   }
 
-  private mintGuest(target: UsherTarget, flavor: TokenFlavor): Promise<string | null> {
-    return mintGuestUrl(target, this.getHeaders(), this.realFetch, flavor);
-  }
-
-  private async takeStash(channelName: string): Promise<string | null> {
-    const stash = this.stashes.get(channelName);
-    if (!stash) return null;
-    this.stashes.delete(channelName);
-    trace('backup', 'stash-taken', { channel: channelName, ageMs: Date.now() - stash.at });
-    return stash.url;
+  // Signed in, every token Twitch mints for the account carries the account's ad break.
+  private guestHeaders(): GQLHeaders {
+    return { ...this.getHeaders(), deviceId: null, authorization: null, integrity: null };
   }
 
   private recordFailure(channelName: string): void {
