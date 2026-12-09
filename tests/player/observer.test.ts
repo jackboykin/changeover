@@ -313,11 +313,13 @@ describe('stall recovery integration', () => {
 
     adPolled('c', false);
     video.dispatch('waiting');
+    for (let i = 0; i < 4; i++) sample('c');
     expect(ivsPlay).not.toHaveBeenCalled();
     expect(hardFlushMock).not.toHaveBeenCalled();
+    expect(recoverActions()).toEqual([]);
 
     adPolled('c', true);
-    video.dispatch('waiting');
+    sample('c');
     expect(ivsPlay).toHaveBeenCalled();
   });
 

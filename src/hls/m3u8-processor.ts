@@ -229,7 +229,7 @@ export class M3U8Processor {
     if (!inAd && ongoing) this.closeBreak(info, variant, text);
 
     const poll = inAd ? await this.serveBreak(text, info, variant) : null;
-    if (inAd || ongoing) adPolled(info.channelName, !(info.break?.starved ?? false));
+    if (inAd || ongoing) adPolled(info.channelName, poll?.hit ?? true);
     const served = liveNumbered(withoutMafCue(poll?.served ?? text));
     if (opened && poll?.hit === true) captureBody('break-served', renditionName(variant), served);
 

@@ -96,7 +96,8 @@ export function sample(channel: string, v = videoOf(channel)): void {
   const prev = stills.get(v);
   const still = prev?.t === v.currentTime ? prev.still + 1 : 0;
   stills.set(v, { t: v.currentTime, still });
-  if (still >= FREEZE_TICKS && !laddered.has(v) && watched(v)) arm(v, channel, 'freeze');
+  if (still >= FREEZE_TICKS && !laddered.has(v) && !starved.has(channel) && watched(v))
+    arm(v, channel, 'freeze');
 }
 
 // The player's pause flag is set by a pause through its API, and left clear when the player parks
@@ -186,8 +187,7 @@ function step(target: HTMLVideoElement, channel: string, { taken, looks, lastT }
     stills.delete(v);
   }
 
-  const remedied = remedy(v, level);
-  const action = remedied !== null && starved.has(channel) ? 'wait' : remedied;
+  const action = starved.has(channel) ? null : remedy(v, level);
   if (action === null) return taken > 0 ? end('settled') : { ev: null };
   let at = v.currentTime;
   if (action === 'wait') return { taken: level, looks: looks + 1, lastT: at };
@@ -211,7 +211,8 @@ const STALL_EVENTS = ['waiting', 'stalled', 'error'] as const;
 
 function onStall(e: Event): void {
   for (const channel of seams.keys()) {
-    if (inSeam(channel) && videoOf(channel) === e.target) arm(e.target as HTMLVideoElement, channel, e.type);
+    if (inSeam(channel) && !starved.has(channel) && videoOf(channel) === e.target)
+      arm(e.target as HTMLVideoElement, channel, e.type);
   }
 }
 

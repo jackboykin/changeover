@@ -255,26 +255,13 @@ describe('codec seam (flush at the return)', () => {
 
 describe('ad break bookkeeping', () => {
   it('tells the observer about each poll of a break, through the one that ends it', async () => {
-    const AD_ONLY = [
-      '#EXTM3U',
-      '#EXT-X-DATERANGE:CLASS="twitch-stitched-ad"',
-      '#EXTINF:2.000,',
-      'ad1.ts',
-    ].join('\n');
     const proc = makeProcessor(deadFetch);
     proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
-    await proc.handleMediaPlaylist(AVC_URL, AD_ONLY);
     await proc.handleMediaPlaylist(AVC_URL, AD);
-    await proc.handleMediaPlaylist(AVC_URL, AD_ONLY);
+    await proc.handleMediaPlaylist(AVC_URL, AD);
     await proc.handleMediaPlaylist(AVC_URL, CLEAN);
     await proc.handleMediaPlaylist(AVC_URL, CLEAN);
-    expect(adPolls).toEqual([
-      'testchannel',
-      'testchannel starved',
-      'testchannel',
-      'testchannel starved',
-      'testchannel',
-    ]);
+    expect(adPolls).toEqual(['testchannel', 'testchannel starved', 'testchannel starved', 'testchannel']);
   });
 });
 
