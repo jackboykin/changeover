@@ -167,32 +167,32 @@ export class M3U8Processor {
 
     this.evictStaleStreams();
 
-    const prev = this.streamInfos.get(channelName);
-    if (prev) {
-      for (const variantUrl of Object.keys(prev.variants)) this.streamByUrl.delete(variantUrl);
-    }
-
+    // Kept across every master fetched for the channel, so a second player's leaves the viewer's
+    // variants known.
     const qIdx = masterUrl.indexOf('?');
-    const info: ChannelStreamInfo = {
+    const info: ChannelStreamInfo = this.streamInfos.get(channelName) ?? {
       channelName,
-      lastSeenAt: Date.now(),
-      isUsherV2: masterUrl.includes('/api/v2/'),
-      usherParams: qIdx >= 0 ? masterUrl.slice(qIdx) : '',
+      lastSeenAt: 0,
+      isUsherV2: false,
+      usherParams: '',
       variants: {},
-      // Kept across a master re-fetch (token refresh, our own flush), or a seamed break never flushes.
-      break: prev?.break ?? null,
+      break: null,
     };
+    info.lastSeenAt = Date.now();
+    info.isUsherV2 = masterUrl.includes('/api/v2/');
+    info.usherParams = qIdx >= 0 ? masterUrl.slice(qIdx) : '';
     this.streamInfos.set(channelName, info);
 
-    for (const variant of parseMasterPlaylist(text, masterUrl)) {
+    const ladder = parseMasterPlaylist(text, masterUrl);
+    for (const variant of ladder) {
       info.variants[variant.url] = variant;
       this.streamByUrl.set(variant.url, info);
     }
 
     trace('master', 'handled', {
       channel: channelName,
-      variants: Object.keys(info.variants).length,
-      codecs: [...new Set(Object.values(info.variants).map((v) => videoCodec(v.codecs)))].join(','),
+      variants: ladder.length,
+      codecs: [...new Set(ladder.map((v) => videoCodec(v.codecs)))].join(','),
       isUsherV2: info.isUsherV2,
     });
 

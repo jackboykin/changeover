@@ -408,6 +408,14 @@ describe('a backup landing after misses', () => {
 });
 
 describe('regressions', () => {
+  it("keeps the viewer's playlists handled after a second player loads the channel", async () => {
+    const proc = makeProcessor(backupFetch());
+    proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
+    proc.handleMasterPlaylist(MASTER_URL, HEVC_MASTER);
+
+    expect(await proc.handleMediaPlaylist(AVC_URL, AD)).toContain('backup1.ts');
+  });
+
   it('keeps break state across a master re-fetch, so the HEVC flush still fires', async () => {
     const proc = makeProcessor(backupFetch());
     proc.handleMasterPlaylist(MASTER_URL, HEVC_MASTER);
