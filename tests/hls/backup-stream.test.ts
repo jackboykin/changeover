@@ -190,17 +190,42 @@ describe('sticky session', () => {
     expect(acquires()).toBe(2);
   });
 
-  it('drops the session and re-acquires when the backup catches its own ad', async () => {
+  it('keeps every session through its ad and serves the first to play again, minting once a flavor', async () => {
     const net = fakeNet();
     expect(await poll()).toBe(CLEAN_MEDIA);
+    const mints = () => net.calls().filter(([input]) => String(input).includes('gql')).length;
 
     net.mediaBody(STITCHED_MEDIA);
     expireCache();
     expect(await poll()).toBeNull();
+    expect(mints()).toBe(3);
+    expireCache();
+    expect(await poll()).toBeNull();
 
     net.mediaBody(CLEAN_MEDIA);
+    expireCache();
     expect(await poll()).toBe(CLEAN_MEDIA);
-    expect(acquires()).toBe(2);
+    expect(mints()).toBe(3);
+    expect(traceEntries().findLast((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('embed');
+  });
+
+  it('serves a session leaving its ad from its live edge, without the ad tags', async () => {
+    const net = fakeNet();
+    await poll();
+    const window = [
+      '#EXTM3U',
+      '#EXT-X-MEDIA-SEQUENCE:10',
+      '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
+      '#EXT-X-DATERANGE:ID="quartile-1",CLASS="twitch-ad-quartile"',
+      '#EXTINF:2.002,Amazon|1',
+      'ad.ts',
+      ...[1, 2, 3].flatMap((i) => ['#EXTINF:2.000,live', `live${i}.ts`]),
+    ].join('\n');
+    net.mediaBody(window);
+    expireCache();
+    const served = await poll();
+    const live = [1, 2, 3].flatMap((i) => ['#EXTINF:2.000,live', `live${i}.ts`]);
+    expect(served).toBe(['#EXTM3U', '#EXT-X-MEDIA-SEQUENCE:11', ...live].join('\n'));
   });
 
   it('drops the session when the media playlist dies', async () => {
@@ -211,6 +236,7 @@ describe('sticky session', () => {
     expect(await poll()).toBeNull();
 
     net.mediaBody(CLEAN_MEDIA);
+    expireCache();
     expect(await poll()).toBe(CLEAN_MEDIA);
   });
 });
@@ -320,7 +346,7 @@ describe('flavor tiering (source quality first, android floor)', () => {
     expect(await mgr.poll(channel('streamer'), target1440)).toBe(CLEAN_MEDIA);
 
     expect(won()).toBe('embed');
-    expect(matched().map((e) => [e.data?.['chosen'], e.data?.['exact']])).toEqual([['2560x1440', true]]);
+    expect([matched()[0]?.data?.['chosen'], matched()[0]?.data?.['exact']]).toEqual(['2560x1440', true]);
   });
 
   it('falls to the android floor when the web flavors are mid-ad', async () => {
@@ -328,20 +354,15 @@ describe('flavor tiering (source quality first, android floor)', () => {
     expect(await mgr.poll(channel('streamer'), target1440)).toBe(CLEAN_MEDIA);
 
     expect(won()).toBe('autoplay');
-    const stitched = traceEntries().filter((e) => e.ev === 'flavor-stitched');
+    const isStitched = (digest: unknown): boolean => (digest as { stitched: boolean }).stitched;
+    const stitched = traceEntries().filter((e) => e.ev === 'source' && isStitched(e.data?.['digest']));
     expect(stitched.map((e) => e.data?.['flavor'])).toEqual(['embed', 'popout']);
-    expect(matched().map((e) => [e.data?.['chosen'], e.data?.['exact']])).toEqual([['1920x1080', false]]);
   });
 
-  it('runs every flavor at once rather than one after another', async () => {
-    const net = tieredNet(true);
+  it('mints a flavor only when those before it do not play', async () => {
+    const clean = tieredNet(false);
     await mgr.poll(channel('streamer'), target1440);
-    expect(
-      net
-        .calls()
-        .slice(0, 3)
-        .every((url) => url.includes('gql')),
-    ).toBe(true);
+    expect(clean.calls().filter((url) => url.includes('gql'))).toHaveLength(1);
   });
 
   it('a faster floor never beats a clean, slower embed', async () => {
@@ -448,6 +469,8 @@ describe('deadlines', () => {
     expect(await first).toBeNull();
 
     jest.advanceTimersByTime(10_000);
+    await settle();
+    jest.advanceTimersByTime(1000);
     await settle();
     expect(traceEntries().find((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('popout');
   });

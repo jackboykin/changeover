@@ -8,6 +8,7 @@ import {
   LIVE_SEQUENCE_TAG,
   mediaFormat,
   videoCodec,
+  fromLiveEdge,
 } from './m3u8-parser';
 import { BackupStreamManager } from './backup-stream';
 import { SITE_FLAVOR } from './usher';
@@ -73,26 +74,6 @@ export function liveNumbered(text: string): string {
   const live = headerInt(text, LIVE_SEQUENCE_TAG);
   if (media === null || live === null || media === live) return text;
   return text.replace(MEDIA_SEQUENCE_TAG + media, MEDIA_SEQUENCE_TAG + live);
-}
-
-const LIVE_EDGE_SEGMENTS = 3;
-
-export function fromLiveEdge(text: string, keep = LIVE_EDGE_SEGMENTS): string {
-  const lines = text.split('\n');
-  const segments = lines.flatMap((line, i) => (line.startsWith('#EXTINF') ? [i] : []));
-  const drop = segments.length - keep;
-  if (drop <= 0) return text;
-  const gone = new Set<number>();
-  for (const i of segments.slice(0, drop)) {
-    gone.add(i).add(i + 1);
-    if (lines[i - 1]?.startsWith('#EXT-X-PROGRAM-DATE-TIME') === true) gone.add(i - 1);
-  }
-  let out = lines.filter((_, i) => !gone.has(i)).join('\n');
-  for (const tag of [MEDIA_SEQUENCE_TAG, LIVE_SEQUENCE_TAG]) {
-    const n = headerInt(out, tag);
-    if (n !== null) out = out.replace(tag + n, tag + (n + drop));
-  }
-  return out;
 }
 
 // This cue makes the page open a picture-by-picture ad beside the stream.

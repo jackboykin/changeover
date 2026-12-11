@@ -29,9 +29,9 @@ await mock.module('../../src/player/observer', () => ({
   inSeam: (channel: string) => seamed.has(channel) && !expired.has(channel),
 }));
 
-const { M3U8Processor, markAdSegments, liveNumbered, fromLiveEdge } =
-  await import('../../src/hls/m3u8-processor');
+const { M3U8Processor, markAdSegments, liveNumbered } = await import('../../src/hls/m3u8-processor');
 const { traceEntries, clearTrace } = await import('../../src/trace');
+const { fromLiveEdge } = await import('../../src/hls/m3u8-parser');
 
 const headers: GQLHeaders = {
   clientId: 'kimne78kx3ncx6brgo4mv6wki5h1ko',
