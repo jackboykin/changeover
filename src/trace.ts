@@ -72,6 +72,7 @@ export function digestPlaylist(text: string) {
     live: 0,
     stitched: text.includes(AD_SIGNIFIER),
     maf: text.includes('twitch-maf-ad'),
+    roll: /X-TV-TWITCH-AD-ROLL-TYPE="([A-Z]+)"/u.exec(text)?.[1] ?? null,
     prefetch: 0,
     discontinuities: 0,
     mediaSeq: headerInt(text, MEDIA_SEQUENCE_TAG),

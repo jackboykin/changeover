@@ -48,7 +48,7 @@ describe('digestPlaylist', () => {
     const m3u8 = [
       '#EXTM3U',
       '#EXT-X-MEDIA-SEQUENCE:1234',
-      '#EXT-X-DATERANGE:CLASS="twitch-stitched-ad"',
+      '#EXT-X-DATERANGE:CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
       '#EXTINF:2.000,live',
       'live1.ts',
       '#EXT-X-DISCONTINUITY',
@@ -62,6 +62,7 @@ describe('digestPlaylist', () => {
       live: 1,
       stitched: true,
       maf: false,
+      roll: 'MIDROLL',
       prefetch: 1,
       discontinuities: 1,
       mediaSeq: 1234,
