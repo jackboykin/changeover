@@ -401,12 +401,9 @@ describe('a backup landing after misses', () => {
     }
   }
 
-  it('joins at the live edge when the misses left the player nothing live', async () => {
+  it('joins at the live edge after a miss, whatever live the miss carried', async () => {
     expect(await missThenHit(AD_ONLY)).toBe(fromLiveEdge(WINDOW));
-  });
-
-  it('serves the whole window when the misses still carried live segments', async () => {
-    expect(await missThenHit(AD)).toBe(WINDOW);
+    expect(await missThenHit(AD)).toBe(fromLiveEdge(WINDOW));
   });
 });
 

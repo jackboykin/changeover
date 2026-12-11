@@ -30,15 +30,11 @@ const AD_CDN_URL = /\/adsquared\/|\/_404\/|\/processing/u;
 // Live segments are tagged ,live and never come from an ad CDN; everything else is an ad.
 // A prefetch is fetched before any #EXTINF is read, so one from an ad source is blanked. It
 // follows the last declared source, which is live again in the tail of a break.
-export function markAdSegments(
-  text: string,
-  adSegments: Set<string>,
-): { text: string; marked: number; live: number } {
+export function markAdSegments(text: string, adSegments: Set<string>): { text: string; marked: number } {
   const hasTracking = text.includes('X-TV-TWITCH-AD-');
   const lines = text.split(/\r?\n/u);
   const lastIdx = lines.length - 1;
   let marked = 0;
-  let live = 0;
   let changed = hasTracking;
   let liveSource = false;
 
@@ -58,8 +54,6 @@ export function markAdSegments(
       if (!line.includes(',live') || AD_CDN_URL.test(segUrl)) {
         adSegments.add(segUrl);
         marked++;
-      } else {
-        live++;
       }
     } else if (line.startsWith(PREFETCH_TAG) && !liveSource) {
       adSegments.add(line.slice(PREFETCH_TAG.length).trim());
@@ -68,7 +62,7 @@ export function markAdSegments(
     }
   }
 
-  return { text: changed ? lines.join('\n') : text, marked, live };
+  return { text: changed ? lines.join('\n') : text, marked };
 }
 
 // The player keys on MEDIA-SEQUENCE, which runs ahead of LIVE-SEQUENCE by every ad a session
@@ -263,13 +257,13 @@ export class M3U8Processor {
     if (backup === null) {
       bt.backupMisses++;
       const result = markAdSegments(text, bt.segments);
-      bt.starved = result.live === 0;
+      bt.missed = true;
       return { served: result.text, hit: false, ms, marked: result.marked };
     }
 
     bt.backupHits++;
-    const joined = bt.starved ? fromLiveEdge(backup) : backup;
-    bt.starved = false;
+    const joined = bt.missed ? fromLiveEdge(backup) : backup;
+    bt.missed = false;
     const from = this.backupManager.served(info.channelName);
     if (from && !bt.seam && mediaFormat(backup, from.codecs) !== mediaFormat(text, variant.codecs)) {
       bt.seam = true;
@@ -287,7 +281,7 @@ export class M3U8Processor {
       seam: false,
       handBack: null,
       segments: new Set(),
-      starved: false,
+      missed: false,
       polls: 0,
       backupHits: 0,
       backupMisses: 0,
@@ -298,7 +292,7 @@ export class M3U8Processor {
   }
 
   private closeBreak(info: ChannelStreamInfo, variant: StreamVariant, raw: string): void {
-    const { id, startedAt, handBack: rendition, segments, starved: _, ...counts } = info.break!;
+    const { id, startedAt, handBack: rendition, segments, missed: _, ...counts } = info.break!;
     info.break = null;
     this.backupManager.endBreak(info.channelName);
 

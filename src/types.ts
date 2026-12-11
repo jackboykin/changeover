@@ -39,7 +39,7 @@ export interface AdBreak {
   handBack: QualitySnapshot | null;
   // Ad segments served without a backup, which the hooks answer with empty video.
   segments: Set<string>;
-  starved: boolean;
+  missed: boolean;
   polls: number;
   backupHits: number;
   backupMisses: number;
