@@ -37,11 +37,21 @@ function pathOf(ivs: IVSPlayer): string {
   }
 }
 
-function targetOf(channel: string): { video: HTMLVideoElement; ivs: IVSPlayer } | null {
+export interface Player {
+  video: HTMLVideoElement;
+  ivs: IVSPlayer;
+  channel: string | null;
+}
+
+export function* players(): Generator<Player> {
   for (const video of document.querySelectorAll('video')) {
     const ivs = playerOf(video);
-    if (ivs && channelFromUsherUrl(pathOf(ivs)) === channel) return { video, ivs };
+    if (ivs) yield { video, ivs, channel: channelFromUsherUrl(pathOf(ivs)) };
   }
+}
+
+function targetOf(channel: string): Player | null {
+  for (const p of players()) if (p.channel === channel) return p;
   return null;
 }
 

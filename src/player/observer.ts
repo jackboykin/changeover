@@ -1,222 +1,178 @@
+import type { IVSPlayer } from '../types';
 import { trace } from '../trace';
-import { hardFlush, playerOf, videoOf } from './player';
+import { hardFlush, players, type Player } from './player';
 
-const SAMPLE_INTERVAL_MS = 1000;
+const TICK_MS = 1000;
 const BREAK_TRAILING_MS = 30_000;
 
-// The flush lands at 0.3 + 3 × 2.5 ≈ 7.8s, past a benign ~7.2s cold decoder init.
-const RECOVERY_FIRST_LOOK_MS = 300;
-const RECOVERY_RETRY_MS = 2500;
-const RECOVERY_MAX_ACTIONS = 4;
-const RECOVERY_MAX_LOOKS = 12;
-const STUCK_BUFFER_S = 0.5;
-// A quarter of realtime: a stream crawling forward is still broken.
-const PROGRESS_MIN_S = (RECOVERY_RETRY_MS / 1000) * 0.25;
-// A return freeze can raise no event at all, so the sampler arms the ladder itself.
+// How much a player holds while playing, learned the way TCP learns a round trip: a smoothed
+// mean and mean deviation. Past the mean and four deviations, and never within the two segments a
+// healthy buffer swings by, the rest is backlog.
+export interface Hold {
+  mean: number;
+  dev: number;
+}
+// Low-latency IVS's own target, until a player shows what its connection needs.
+const HOLD_PRIOR: Hold = { mean: 1.7, dev: 0.5 };
+const SEGMENT_S = 2;
+const REBUFFER_AFTER_JUMP_MS = 10_000;
+const STUCK_S = 0.5;
+const GAP_MIN_S = 0.1;
+
 const FREEZE_TICKS = 2;
 
-const seams = new Map<string, number>();
-const starved = new Set<string>();
-let timer: ReturnType<typeof setInterval> | null = null;
-const stills = new WeakMap<HTMLVideoElement, { t: number; still: number }>();
-const laddered = new WeakSet<HTMLVideoElement>();
+const RETRY_MIN_MS = 2000;
+const RETRY_MAX_MS = 30_000;
 
-function bufferAhead(v: HTMLVideoElement): number {
-  const b = v.buffered;
-  return b.length > 0 ? b.end(b.length - 1) - v.currentTime : 0;
+type Ranges = Array<[number, number]>;
+
+interface Seam {
+  until: number;
+  starved: boolean;
 }
 
-function rangesOf(v: HTMLVideoElement): Array<[number, number]> {
-  const out: Array<[number, number]> = [];
-  for (let i = 0; i < v.buffered.length; i++) out.push([v.buffered.start(i), v.buffered.end(i)]);
-  return out;
+interface Watch {
+  t: number;
+  still: number;
+  played: boolean;
+  // A player stopped by an error reads Idle and paused, like a pause on purpose.
+  failed: boolean;
+  retryAt: number;
+  wait: number;
+  hold: Hold;
+  jumpedAt: number;
 }
 
-const GAP_MIN_S = 0.1;
-export function gapJumpTarget(ranges: ReadonlyArray<readonly [number, number]>, t: number): number | null {
-  let forward: [number, number] | null = null;
-  for (const [start, end] of ranges) {
-    if (start - GAP_MIN_S <= t && t <= end) {
-      if (end - t >= STUCK_BUFFER_S) return null;
-    } else if (start > t + GAP_MIN_S && (forward === null || start < forward[0])) {
-      forward = [start, end];
-    }
-  }
-  return forward === null ? null : Math.min(forward[0] + GAP_MIN_S, forward[1]);
-}
-
-function videoState(v: HTMLVideoElement | null): Record<string, unknown> {
-  if (!v) return { video: false };
-  const ivs = playerOf(v);
-  return {
-    player: ivs?.getState?.(),
-    held: ivs?.isPaused?.(),
-    t: Number(v.currentTime.toFixed(2)),
-    ahead: Number(bufferAhead(v).toFixed(2)),
-    paused: v.paused,
-    readyState: v.readyState,
-    ranges: v.buffered.length,
-  };
-}
-
-export function inSeam(channel: string): boolean {
-  return (seams.get(channel) ?? 0) > Date.now();
-}
-
-// A player paused on purpose polls nothing, so the pause holds its break open.
-function tick(): void {
-  for (const channel of seams.keys()) {
-    const v = videoOf(channel);
-    if (v && held(v)) seams.set(channel, Date.now() + BREAK_TRAILING_MS);
-    if (inSeam(channel)) sample(channel, v);
-    else {
-      seams.delete(channel);
-      starved.delete(channel);
-    }
-  }
-  if (seams.size === 0 && timer !== null) {
-    clearInterval(timer);
-    timer = null;
-  }
-}
+const seams = new Map<string, Seam>();
+const watches = new WeakMap<IVSPlayer, Watch>();
 
 // A channel's seam window closes a while after its last ad poll, so it also closes when the
 // viewer leaves mid-break and the polls stop.
 export function adPolled(channel: string, live = true): void {
-  seams.set(channel, Date.now() + BREAK_TRAILING_MS);
-  if (live) starved.delete(channel);
-  else starved.add(channel);
-  timer ??= setInterval(tick, SAMPLE_INTERVAL_MS);
+  seams.set(channel, { until: Date.now() + BREAK_TRAILING_MS, starved: !live });
 }
 
-export function sample(channel: string, v = videoOf(channel)): void {
-  trace('sample', 'tick', { channel, ...videoState(v) });
-  if (!v) return;
-
-  const prev = stills.get(v);
-  const still = prev?.t === v.currentTime ? prev.still + 1 : 0;
-  stills.set(v, { t: v.currentTime, still });
-  if (still >= FREEZE_TICKS && !laddered.has(v) && !starved.has(channel) && watched(v))
-    arm(v, channel, 'freeze');
+export function inSeam(channel: string): boolean {
+  return (seams.get(channel)?.until ?? 0) > Date.now();
 }
 
-// The player's pause flag is set by a pause through its API, and left clear when the player parks
-// its element on a stall.
-function held(v: HTMLVideoElement): boolean {
-  return v.paused && playerOf(v)?.isPaused?.() === true;
+export function backlogPast({ mean, dev }: Hold): number {
+  return mean + Math.max(4 * dev, 2 * SEGMENT_S);
 }
 
-function watched(v: HTMLVideoElement): boolean {
-  return !held(v) && !v.ended;
+export function learn(h: Hold, ahead: number): void {
+  h.dev += (Math.abs(ahead - h.mean) - h.dev) / 4;
+  h.mean += (ahead - h.mean) / 8;
 }
 
-function play(v: HTMLVideoElement): void {
-  const ivs = playerOf(v);
-  if (ivs) ivs.play();
-  else v.play().catch(() => {});
+export function liveTarget(ranges: Readonly<Ranges>, t: number, hold: Hold | null): number | null {
+  const last = ranges.at(-1);
+  if (!last) return null;
+  const edge = hold ? last[1] - hold.mean : -Infinity;
+  if (hold && last[1] - t > backlogPast(hold) && edge > t) return edge;
+  const inside = ranges.find(([start, end]) => start - GAP_MIN_S <= t && t <= end);
+  if (inside && inside[1] - t >= STUCK_S) return null;
+  const forward = ranges.find(([start]) => start > t + GAP_MIN_S);
+  return forward ? Math.min(Math.max(forward[0] + GAP_MIN_S, edge), last[1]) : null;
 }
 
-// The player rebuffers an unpaused element itself, but never sees a freeze with buffer ahead.
-function remedy(v: HTMLVideoElement, level: number): 'gap-jump' | 'play' | 'ivs-flush' | 'wait' | null {
-  if (!watched(v)) return null;
-  if (level >= RECOVERY_MAX_ACTIONS) return 'wait';
-  if (gapJumpTarget(rangesOf(v), v.currentTime) !== null) return 'gap-jump';
-  if (v.paused) return level < RECOVERY_MAX_ACTIONS - 1 ? 'play' : 'ivs-flush';
-  if ((stills.get(v)?.still ?? 0) < FREEZE_TICKS) return null;
-  return bufferAhead(v) < STUCK_BUFFER_S ? 'wait' : 'ivs-flush';
+export function tick(): void {
+  for (const p of players()) {
+    const { video: v, ivs, channel } = p;
+    if (channel === null || ivs.getDuration?.() !== Infinity || v.ended) continue;
+    const w = watchOf(ivs);
+    const seam = seams.get(channel);
+
+    // A player paused on purpose polls nothing, so the pause holds its break open.
+    if (seam && v.paused && ivs.isPaused?.() === true) seam.until = Date.now() + BREAK_TRAILING_MS;
+    const ranges = rangesOf(v);
+    if (seam && !inSeam(channel)) seams.delete(channel);
+    else if (seam) trace('sample', 'tick', { channel, ...stateOf(p, ranges) });
+    // A paused element is the viewer's, an extension's or Twitch's own while it rebuffers.
+    if (!v.paused || w.failed) recover(p, channel, w, ranges, seam?.starved === true);
+  }
 }
 
-function arm(video: HTMLVideoElement, channel: string, type: string): void {
-  const armed = !laddered.has(video);
-  trace('stall', 'event', {
-    type,
-    channel,
-    armed,
-    videos: document.querySelectorAll('video').length,
-    ...videoState(video),
+function recover(p: Player, channel: string, w: Watch, ranges: Ranges, starved: boolean): void {
+  const { video: v, ivs } = p;
+  const act = (ev: string, extra: Record<string, unknown> = {}): void => {
+    trace('recover', ev, { channel, ...extra, ...stateOf(p, ranges) });
+  };
+  const state = ivs.getState?.();
+  const playing = state === 'Playing';
+  if (playing) Object.assign(w, { played: true, failed: false, wait: RETRY_MIN_MS });
+  if (state === 'Buffering' && Date.now() - w.jumpedAt < REBUFFER_AFTER_JUMP_MS) {
+    w.hold.mean += SEGMENT_S;
+    w.jumpedAt = 0;
+  }
+
+  const hold = ivs.isLiveLowLatency?.() === false ? null : w.hold;
+  const to = liveTarget(ranges, v.currentTime, hold);
+  if (to !== null) {
+    act('jump', { to: Number(to.toFixed(2)), keep: Number(w.hold.mean.toFixed(2)) });
+    v.currentTime = to;
+    w.still = 0;
+    w.jumpedAt = Date.now();
+    return;
+  }
+  if (hold && playing) learn(hold, aheadOf(ranges, v.currentTime));
+
+  w.still = w.t === v.currentTime ? w.still + 1 : 0;
+  w.t = v.currentTime;
+
+  const frozen = playing && w.still >= FREEZE_TICKS && aheadOf(ranges, v.currentTime) >= STUCK_S;
+  if (!(frozen || w.failed) || !w.played || Date.now() < w.retryAt) return;
+  // A reload in a break serving nothing live mints a session that runs an ad of its own.
+  if (starved) return;
+  act('reload', { failed: w.failed });
+  w.retryAt = Date.now() + w.wait;
+  w.wait = Math.min(w.wait * 2, RETRY_MAX_MS);
+  w.still = 0;
+  void hardFlush(channel);
+}
+
+function watchOf(ivs: IVSPlayer): Watch {
+  const known = watches.get(ivs);
+  if (known) return known;
+  const w: Watch = {
+    t: -1,
+    still: 0,
+    played: false,
+    failed: false,
+    retryAt: 0,
+    wait: RETRY_MIN_MS,
+    hold: { ...HOLD_PRIOR },
+    jumpedAt: 0,
+  };
+  ivs.addEventListener?.('PlayerError', () => {
+    w.failed = true;
   });
-  if (!armed) return;
-  laddered.add(video);
-  recover(video, channel, { taken: 0, looks: 0, lastT: video.currentTime });
+  watches.set(ivs, w);
+  return w;
 }
 
-interface Look {
-  taken: number;
-  looks: number;
-  lastT: number;
+function rangesOf(v: HTMLVideoElement): Ranges {
+  const out: Ranges = [];
+  for (let i = 0; i < v.buffered.length; i++) out.push([v.buffered.start(i), v.buffered.end(i)]);
+  return out;
 }
 
-// How a ladder ends. A null event ends it quietly, as for a ladder that never acted.
-interface Ending {
-  ev: string | null;
-  data?: Record<string, unknown>;
+function aheadOf(ranges: Readonly<Ranges>, t: number): number {
+  return (ranges.at(-1)?.[1] ?? t) - t;
 }
 
-function recover(target: HTMLVideoElement, channel: string, look: Look): void {
-  const delay = look.taken === 0 && look.looks === 0 ? RECOVERY_FIRST_LOOK_MS : RECOVERY_RETRY_MS;
-  setTimeout(() => {
-    let next: Look | Ending;
-    try {
-      next = step(target, channel, look);
-    } catch (err) {
-      next = { ev: 'threw', data: { err: String(err) } };
-    }
-    if ('ev' in next) {
-      if (next.ev !== null) trace('recover', next.ev, next.data);
-      laddered.delete(target);
-    } else {
-      recover(target, channel, next);
-    }
-  }, delay);
-}
-
-function step(target: HTMLVideoElement, channel: string, { taken, looks, lastT }: Look): Look | Ending {
-  const v = videoOf(channel);
-  if (v !== target) return { ev: null };
-  const end = (ev: string, extra: Record<string, unknown> = {}): Ending => ({
-    ev,
-    data: { taken, looks, ...extra, ...videoState(v) },
-  });
-
-  if (looks >= RECOVERY_MAX_LOOKS) return end('gave-up');
-
-  let level = taken;
-  if (level > 0 && v.currentTime > lastT + PROGRESS_MIN_S) {
-    trace('recover', 'progress', { from: level, ...videoState(v) });
-    level = 0;
-    stills.delete(v);
-  }
-
-  const action = starved.has(channel) ? null : remedy(v, level);
-  if (action === null) return taken > 0 ? end('settled') : { ev: null };
-  let at = v.currentTime;
-  if (action === 'wait') return { taken: level, looks: looks + 1, lastT: at };
-  trace('recover', action, { taken: level, looks, action, ...videoState(v) });
-
-  if (action === 'gap-jump') {
-    at = gapJumpTarget(rangesOf(v), at)!;
-    v.currentTime = at;
-  } else if (action === 'play') {
-    play(v);
-  } else {
-    void hardFlush(channel).then((acted) => {
-      if (!acted) play(v);
-    });
-  }
-  // A flush is the last action: it verifies its own reload.
-  return { taken: action === 'ivs-flush' ? RECOVERY_MAX_ACTIONS : level + 1, looks: looks + 1, lastT: at };
-}
-
-const STALL_EVENTS = ['waiting', 'stalled', 'error'] as const;
-
-function onStall(e: Event): void {
-  for (const channel of seams.keys()) {
-    if (inSeam(channel) && !starved.has(channel) && videoOf(channel) === e.target)
-      arm(e.target as HTMLVideoElement, channel, e.type);
-  }
+function stateOf({ video: v, ivs }: Player, ranges: Readonly<Ranges>): Record<string, unknown> {
+  return {
+    player: ivs.getState?.(),
+    held: ivs.isPaused?.(),
+    t: Number(v.currentTime.toFixed(2)),
+    ahead: Number(aheadOf(ranges, v.currentTime).toFixed(2)),
+    paused: v.paused,
+    readyState: v.readyState,
+    ranges: ranges.length,
+  };
 }
 
 export function installObserver(): void {
-  // Media events don't bubble, so they are caught on the document as they pass down.
-  for (const type of STALL_EVENTS) document.addEventListener(type, onStall, true);
+  setInterval(tick, TICK_MS);
 }

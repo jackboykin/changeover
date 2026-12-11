@@ -74,5 +74,8 @@ export interface IVSPlayer {
   getQualities?: () => IVSQuality[];
   setQuality?: (quality: IVSQuality, adaptive?: boolean) => void;
   isAutoQualityMode?: () => boolean;
+  getDuration?: () => number;
+  isLiveLowLatency?: () => boolean;
+  addEventListener?: (type: string, listener: () => void) => void;
   setAutoQualityMode?: (enabled: boolean) => void;
 }
