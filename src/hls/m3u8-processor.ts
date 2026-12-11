@@ -204,6 +204,7 @@ export class M3U8Processor {
     const info = this.streamByUrl.get(mediaUrl);
     if (!info) {
       if (text.includes('#EXT-X-STREAM-INF')) this.backupManager.side(mediaUrl, text);
+      else if (text.includes(AD_SIGNIFIER)) captureBody('passthrough-stitched', urlShape(mediaUrl), text);
       trace('poll', 'passthrough', { url: urlShape(mediaUrl), digest: digestPlaylist(text) });
       return text;
     }
