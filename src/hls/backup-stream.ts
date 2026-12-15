@@ -47,10 +47,9 @@ const STEPS: ReadonlyArray<TokenFlavor | 'side'> = [
   'side',
 ];
 
-// A session leaving its ad keeps the ad's tags for about 30s more, while its newest segments are
-// already live.
+// A session leaving its ad keeps the ad in its window for about 30s more, while its newest
+// segments are already live.
 const LIVE_EDGE_SEGMENTS = 3;
-const AD_TAG = /^#EXT-X-DATERANGE:.*(?:stitched|twitch-ad-)/u;
 
 function playable(text: string): string | null {
   if (!text.includes(AD_SIGNIFIER)) return text;
@@ -59,10 +58,7 @@ function playable(text: string): string | null {
     .filter((line) => line.startsWith('#EXTINF'))
     .slice(-LIVE_EDGE_SEGMENTS);
   if (edge.length < LIVE_EDGE_SEGMENTS || !edge.every((line) => line.includes(',live'))) return null;
-  return fromLiveEdge(text, LIVE_EDGE_SEGMENTS)
-    .split('\n')
-    .filter((line) => !AD_TAG.test(line))
-    .join('\n');
+  return fromLiveEdge(text, LIVE_EDGE_SEGMENTS);
 }
 
 export class BackupStreamManager {

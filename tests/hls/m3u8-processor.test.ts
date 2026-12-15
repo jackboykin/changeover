@@ -29,7 +29,7 @@ await mock.module('../../src/player/observer', () => ({
   inSeam: (channel: string) => seamed.has(channel) && !expired.has(channel),
 }));
 
-const { M3U8Processor, markAdSegments, liveNumbered } = await import('../../src/hls/m3u8-processor');
+const { M3U8Processor, liveNumbered } = await import('../../src/hls/m3u8-processor');
 const { traceEntries, clearTrace } = await import('../../src/trace');
 const { fromLiveEdge } = await import('../../src/hls/m3u8-parser');
 
@@ -291,13 +291,31 @@ describe('ad break with no backup available', () => {
     expect(proc.adSegments().has('live1.ts')).toBe(false);
     expect(out).toContain('live1.ts');
     expect(out).not.toContain(DISCONTINUITY);
-    expect(out).toContain('https://twitch.tv');
 
     expect(decisions()[1]!.data).toMatchObject({
       inAd: true,
       backup: { hit: false },
       markedSegments: 1,
     });
+  });
+
+  it('shows the page no ad cue, which would open an ad state a backup never closes', async () => {
+    const SOURCE =
+      '#EXT-X-DATERANGE:ID="source-1",CLASS="twitch-stream-source",X-TV-TWITCH-STREAM-SOURCE="Amazon"';
+    const cued = [
+      '#EXTM3U',
+      '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",DURATION=30.232,X-TV-TWITCH-AD-POD-LENGTH="2"',
+      SOURCE,
+      '#EXT-X-DATERANGE:ID="quartile-1-0",CLASS="twitch-ad-quartile",X-TV-TWITCH-AD-QUARTILE="0"',
+      '#EXTINF:2.002,Amazon|1',
+      'ad1.ts',
+    ];
+    const proc = makeProcessor(deadFetch);
+    proc.handleMasterPlaylist(MASTER_URL, AVC_MASTER);
+
+    const out = await proc.handleMediaPlaylist(AVC_URL, cued.join('\n'));
+    expect(out).toBe(['#EXTM3U', SOURCE, '#EXTINF:2.002,Amazon|1', 'ad1.ts'].join('\n'));
+    expect(decisions()[0]!.data).toMatchObject({ backup: { hit: false } });
   });
 
   it('forgets the marked segments once the break ends', async () => {
@@ -514,22 +532,5 @@ describe('regressions', () => {
 
     expect(proc.adSegments().has('https://cdn.example/adsquared/sneaky.ts')).toBe(true);
     expect(proc.adSegments().has('https://video-edge.example/real.ts')).toBe(false);
-  });
-});
-
-describe('markAdSegments', () => {
-  it('neutralizes every ad beacon URL and the verification scripts, nothing else', () => {
-    const line =
-      '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",DURATION=30.301,' +
-      'X-TV-TWITCH-AD-UNMUTE-URL="https://a.example/u",X-TV-TWITCH-AD-POD-LENGTH="1",' +
-      'X-TV-TWITCH-AD-TRACKING-START="https://b.example/s?x=1",X-TV-TWITCH-AD-CREATIVE-VIEW="http://c.example/v",' +
-      'X-TV-TWITCH-AD-ADVERIFICATIONS="eyJWZXJpZmljYXRpb24iOltdfQ=="';
-    const { text } = markAdSegments(AD.replace(/^#EXT-X-DATERANGE.*$/mu, line), new Set<string>());
-    expect(text).not.toContain('.example');
-    expect(text).toContain('X-TV-TWITCH-AD-UNMUTE-URL="https://twitch.tv"');
-    expect(text).toContain('X-TV-TWITCH-AD-TRACKING-START="https://twitch.tv"');
-    expect(text).toContain('X-TV-TWITCH-AD-CREATIVE-VIEW="https://twitch.tv"');
-    expect(text).toContain('X-TV-TWITCH-AD-POD-LENGTH="1",');
-    expect(text).toContain('X-TV-TWITCH-AD-ADVERIFICATIONS=""');
   });
 });

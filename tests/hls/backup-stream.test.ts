@@ -209,14 +209,17 @@ describe('sticky session', () => {
     expect(traceEntries().findLast((e) => e.ev === 'acquired')?.data?.['flavor']).toBe('embed');
   });
 
-  it('serves a session leaving its ad from its live edge, without the ad tags', async () => {
+  it('serves a session leaving its ad from its live edge', async () => {
     const net = fakeNet();
     await poll();
+    const cues = [
+      '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
+      '#EXT-X-DATERANGE:ID="quartile-1",CLASS="twitch-ad-quartile"',
+    ];
     const window = [
       '#EXTM3U',
       '#EXT-X-MEDIA-SEQUENCE:10',
-      '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"',
-      '#EXT-X-DATERANGE:ID="quartile-1",CLASS="twitch-ad-quartile"',
+      ...cues,
       '#EXTINF:2.002,Amazon|1',
       'ad.ts',
       ...[1, 2, 3].flatMap((i) => ['#EXTINF:2.000,live', `live${i}.ts`]),
@@ -225,7 +228,7 @@ describe('sticky session', () => {
     expireCache();
     const served = await poll();
     const live = [1, 2, 3].flatMap((i) => ['#EXTINF:2.000,live', `live${i}.ts`]);
-    expect(served).toBe(['#EXTM3U', '#EXT-X-MEDIA-SEQUENCE:11', ...live].join('\n'));
+    expect(served).toBe(['#EXTM3U', '#EXT-X-MEDIA-SEQUENCE:11', ...cues, ...live].join('\n'));
   });
 
   it('drops the session when the media playlist dies', async () => {

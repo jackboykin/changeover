@@ -18,25 +18,19 @@ import { adPolled, inSeam } from '../player/observer';
 import { trace, digestPlaylist, captureBody, recordBreakSummary } from '../trace';
 
 const STREAM_INFO_TTL_MS = 15 * 60_000;
-const AD_REPLACEMENT_URL = 'https://twitch.tv';
 const PREFETCH_TAG = '#EXT-X-TWITCH-PREFETCH:';
 const DATERANGE_TAG = '#EXT-X-DATERANGE:';
-
-const TRACKING_URL_RE = /(X-TV-TWITCH-AD-[A-Z0-9-]+=")https?:\/\/[^"]*/gu;
-// Emptied rather than removed: an empty list makes the player skip verification setup.
-const VERIFICATIONS_RE = /(X-TV-TWITCH-AD-ADVERIFICATIONS=")[^"]*/u;
 
 const AD_CDN_URL = /\/adsquared\/|\/_404\/|\/processing/u;
 
 // Live segments are tagged ,live and never come from an ad CDN; everything else is an ad.
 // A prefetch is fetched before any #EXTINF is read, so one from an ad source is blanked. It
 // follows the last declared source, which is live again in the tail of a break.
-export function markAdSegments(text: string, adSegments: Set<string>): { text: string; marked: number } {
-  const hasTracking = text.includes('X-TV-TWITCH-AD-');
+function markAdSegments(text: string, adSegments: Set<string>): { text: string; marked: number } {
   const lines = text.split(/\r?\n/u);
   const lastIdx = lines.length - 1;
   let marked = 0;
-  let changed = hasTracking;
+  let changed = false;
   let liveSource = false;
 
   for (let i = 0; i < lines.length; i++) {
@@ -45,11 +39,6 @@ export function markAdSegments(text: string, adSegments: Set<string>): { text: s
     if (line.startsWith(DATERANGE_TAG)) {
       const source = parseAttributes(line.slice(DATERANGE_TAG.length))['X-TV-TWITCH-STREAM-SOURCE'];
       if (source !== undefined) liveSource = source === 'live';
-      if (hasTracking) {
-        lines[i] = line
-          .replaceAll(TRACKING_URL_RE, '$1' + AD_REPLACEMENT_URL)
-          .replace(VERIFICATIONS_RE, '$1');
-      }
     } else if (i < lastIdx && line.startsWith('#EXTINF')) {
       const segUrl = lines[i + 1]!;
       if (!line.includes(',live') || AD_CDN_URL.test(segUrl)) {
@@ -76,11 +65,13 @@ export function liveNumbered(text: string): string {
   return text.replace(MEDIA_SEQUENCE_TAG + media, MEDIA_SEQUENCE_TAG + live);
 }
 
-// This cue makes the page open a picture-by-picture ad beside the stream.
-const MAF_CUE_RE = /^#EXT-X-DATERANGE:[^\n]*CLASS="twitch-maf-ad"[^\n]*\n?/gmu;
+// The page opens its ad state on a stitched ad's cue, and closes it only on a cue that the ad's own
+// playlist carries later. A player moved to a backup never sees that one, so it is shown neither.
+// The multi-format cue opens a picture-by-picture ad beside the stream.
+const AD_CUE_RE = /^#EXT-X-DATERANGE:[^\n]*CLASS="twitch-(?:stitched-ad|ad-quartile|maf-ad)[^\n]*\n?/gmu;
 
-function withoutMafCue(text: string): string {
-  return text.includes('twitch-maf-ad') ? text.replaceAll(MAF_CUE_RE, '') : text;
+function withoutAdCues(text: string): string {
+  return text.replaceAll(AD_CUE_RE, '');
 }
 
 let nextBreakId = 1;
@@ -206,7 +197,7 @@ export class M3U8Processor {
 
     const poll = inAd ? await this.serveBreak(text, info, variant) : null;
     if (inAd || ongoing) adPolled(info.channelName, poll?.hit ?? true);
-    const served = liveNumbered(withoutMafCue(poll?.served ?? text));
+    const served = liveNumbered(withoutAdCues(poll?.served ?? text));
     if (opened && poll?.hit === true) captureBody('break-served', renditionName(variant), served);
 
     trace('poll', 'decision', {
